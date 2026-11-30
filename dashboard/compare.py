@@ -579,6 +579,8 @@ def compare_view(request):
     series_pairs = expand_series_pairs(
         selected_room_ids, measured_parameter_ids, measured_explicit
     )
+    disabled_explicit = {pair for pair, enabled in series_entries if not enabled}
+    series_pairs = [pair for pair in series_pairs if pair not in disabled_explicit]
     pair_room_ids = {room_id for room_id, _param_id in series_pairs}
     pair_parameter_ids = {param_id for _room_id, param_id in series_pairs}
     pair_rooms = [room for room in rooms if room.id in pair_room_ids]

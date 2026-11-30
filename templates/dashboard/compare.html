@@ -403,6 +403,7 @@
         <p class="text-sky-200 text-sm"></p>
     </div>
 
+    <div id="compare-legend" class="flex flex-wrap gap-2 text-xs"></div>
     <div id="compare-badges" class="hidden flex flex-wrap gap-3 text-xs"></div>
 
     <div id="compare-chart-card" class="glass rounded-3xl p-4 sm:p-8 overflow-x-auto relative">
@@ -1281,6 +1282,7 @@ function resetCompare() {
     document.querySelectorAll('.room-cb, .param-cb').forEach((box) => { box.checked = false; });
     clearChipList('explicit-series');
     clearChipList('diff-series');
+    hiddenCalculated = new Set();
     const formula = document.getElementById('formula-input');
     if (formula) formula.value = '';
     const error = document.getElementById('formula-error');
@@ -1325,6 +1327,192 @@ function fmtStat(value) {
     if (value === null || value === undefined || value === '') return '—';
     const number = Number(value);
     return Number.isFinite(number) ? number.toFixed(2) : '—';
+}
+
+let hiddenCalculated = new Set();
+
+function boxMeta(selector) {
+    return [...document.querySelectorAll(selector)].map((box) => {
+        const span = box.closest('label') && box.closest('label').querySelector('span');
+        const raw = span ? (span.childNodes[0] && span.childNodes[0].textContent) || span.textContent : box.value;
+        return {
+            id: box.value,
+            name: String(raw || box.value).trim(),
+            checked: box.checked,
+            calculated: box.dataset.calculated === '1',
+            el: box,
+        };
+    });
+}
+
+function formatPairLabel(roomName, paramName, includeRoom, includeParam) {
+    if (includeRoom && includeParam) return roomName + ' · ' + paramName;
+    if (includeRoom) return roomName;
+    return paramName;
+}
+
+function chipByKey(containerId, key) {
+    return [...document.querySelectorAll('#' + containerId + ' .series-chip')]
+        .find((chip) => chip.dataset.key === key) || null;
+}
+
+function collectCompareSeries() {
+    const rooms = boxMeta('.room-cb');
+    const params = boxMeta('.param-cb');
+    const roomById = Object.fromEntries(rooms.map((room) => [room.id, room]));
+    const paramById = Object.fromEntries(params.map((param) => [param.id, param]));
+    const checkedRooms = rooms.filter((room) => room.checked);
+    const measured = params.filter((param) => param.checked && !param.calculated);
+    const calculated = params.filter((param) => param.checked && param.calculated);
+    const chips = [...document.querySelectorAll('#explicit-series .series-chip')];
+    const seen = new Set();
+    const items = [];
+    checkedRooms.forEach((room) => {
+        measured.forEach((param) => {
+            const key = room.id + ':' + param.id;
+            seen.add(key);
+            const chip = chipByKey('explicit-series', key);
+            const box = chip && chip.querySelector('.series-enabled');
+            items.push({
+                kind: 'pair',
+                key,
+                room,
+                param,
+                enabled: !(box && !box.checked),
+            });
+        });
+    });
+    chips.forEach((chip) => {
+        if (seen.has(chip.dataset.key)) return;
+        const parts = String(chip.dataset.key || '').split(':');
+        if (parts.length !== 2) return;
+        const room = roomById[parts[0]] || { id: parts[0], name: parts[0] };
+        const param = paramById[parts[1]] || { id: parts[1], name: parts[1] };
+        const box = chip.querySelector('.series-enabled');
+        items.push({
+            kind: 'pair',
+            key: chip.dataset.key,
+            room,
+            param,
+            enabled: !!(box && box.checked),
+        });
+    });
+    calculated.forEach((param) => {
+        hiddenCalculated.delete(param.id);
+        items.push({ kind: 'calculated', key: 'param:' + param.id, param, enabled: true, label: param.name });
+    });
+    params.filter((param) => param.calculated && !param.checked && hiddenCalculated.has(param.id)).forEach((param) => {
+        items.push({ kind: 'calculated', key: 'param:' + param.id, param, enabled: false, label: param.name });
+    });
+    document.querySelectorAll('#diff-series .series-chip').forEach((chip) => {
+        const box = chip.querySelector('.series-enabled');
+        const source = chip.querySelector('.series-toggle');
+        const label = ((source && (source.dataset.formula || source.textContent)) || '').trim();
+        items.push({
+            kind: 'diff',
+            key: chip.dataset.key,
+            label,
+            enabled: !!(box && box.checked),
+        });
+    });
+    const enabledPairs = items.filter((item) => item.kind === 'pair' && item.enabled);
+    const includeRoom = new Set(enabledPairs.map((item) => item.room.id)).size !== 1;
+    const includeParam = new Set(enabledPairs.map((item) => item.param.id)).size !== 1;
+    items.forEach((item) => {
+        if (item.kind !== 'pair') return;
+        item.label = item.enabled
+            ? formatPairLabel(item.room.name, item.param.name, includeRoom, includeParam)
+            : item.room.name + ' · ' + item.param.name;
+    });
+    return items;
+}
+
+function paintSeriesStrip(fig) {
+    const el = document.getElementById('compare-legend');
+    if (!el) return;
+    const items = collectCompareSeries();
+    const colors = {};
+    (fig && fig.data || []).forEach((trace) => {
+        const color = trace && trace.line && trace.line.color;
+        if (trace && trace.name && color) colors[trace.name] = color;
+    });
+    el.replaceChildren();
+    items.forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border transition-colors '
+            + (item.enabled
+                ? 'bg-slate-800 border-slate-600 text-slate-100 hover:border-slate-400'
+                : 'bg-slate-900/40 border-slate-800 text-slate-500 line-through hover:text-slate-300');
+        btn.title = item.enabled ? 'Hide this series' : 'Show this series';
+        const color = item.enabled ? colors[item.label] : '';
+        if (color) {
+            const dot = document.createElement('span');
+            dot.className = 'w-2 h-2 rounded-full shrink-0';
+            dot.style.background = color;
+            btn.appendChild(dot);
+        }
+        const text = document.createElement('span');
+        text.textContent = item.label || item.key;
+        btn.appendChild(text);
+        btn.addEventListener('click', () => toggleCompareSeries(item));
+        el.appendChild(btn);
+    });
+    el.classList.toggle('hidden', !items.length);
+}
+
+function pairStillChecked(roomId, paramId) {
+    const room = document.querySelector('.room-cb[value="' + roomId + '"]');
+    const param = document.querySelector('.param-cb[value="' + paramId + '"]');
+    return !!(room && room.checked && param && param.checked && param.dataset.calculated !== '1');
+}
+
+function toggleCompareSeries(item) {
+    if (item.kind === 'calculated') {
+        if (item.enabled) {
+            if (item.param && item.param.el) item.param.el.checked = false;
+            if (item.param) hiddenCalculated.add(item.param.id);
+        } else if (item.param && item.param.el) {
+            item.param.el.checked = true;
+            hiddenCalculated.delete(item.param.id);
+        }
+        updateCounts();
+        paintSeriesStrip();
+        return;
+    }
+    if (item.kind === 'diff') {
+        const chip = chipByKey('diff-series', item.key);
+        const box = chip && chip.querySelector('.series-enabled');
+        if (box) {
+            box.checked = !item.enabled;
+            syncSeriesToken(chip);
+        }
+        updateCounts();
+        paintSeriesStrip();
+        return;
+    }
+    const parts = String(item.key || '').split(':');
+    const chip = chipByKey('explicit-series', item.key);
+    const show = !item.enabled;
+    if (show && chip && pairStillChecked(parts[0], parts[1])) {
+        chip.remove();
+    } else if (show && chip) {
+        const box = chip.querySelector('.series-enabled');
+        if (box) box.checked = true;
+        syncSeriesToken(chip);
+    } else if (!show) {
+        let target = chip;
+        if (!target) {
+            target = buildSeriesChip('series', item.key, (item.room ? item.room.name : parts[0]) + ' · ' + (item.param ? item.param.name : parts[1]));
+            const wrap = document.getElementById('explicit-series');
+            if (wrap) wrap.appendChild(target);
+        }
+        const box = target.querySelector('.series-enabled');
+        if (box) box.checked = false;
+        syncSeriesToken(target);
+    }
+    updateCounts();
+    paintSeriesStrip();
 }
 
 function paintBadges(meta, hasChart) {
@@ -1454,6 +1642,7 @@ async function paintCompareResult(fig) {
         const p = noticeEl.querySelector('p');
         if (p) p.textContent = meta.notice || '';
     }
+    paintSeriesStrip(hasChart ? fig : null);
     paintBadges(meta, hasChart);
     paintStats(meta.stats, hasChart);
     const gd = document.getElementById('compare-plot');
