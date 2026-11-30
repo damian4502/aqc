@@ -134,12 +134,13 @@
                 <span class="series-chip inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-slate-200{% if not pair.enabled %} opacity-50{% endif %}" data-key="{{ pair.key }}">
                     <input type="checkbox" class="series-enabled accent-emerald-500 w-4 h-4 shrink-0" {% if pair.enabled %}checked{% endif %} title="Include this series" aria-label="Include this series">
                     <input type="hidden" name="series" data-base="{{ pair.key }}" value="{% if pair.enabled %}{{ pair.key }}{% else %}{{ pair.key }}:0{% endif %}">
-                    <button type="button" class="series-load text-left text-sky-300 hover:text-sky-200 underline decoration-sky-400/40 hover:decoration-sky-300" title="Load into the dropdowns">{{ pair.room_name }} · {{ pair.parameter_name }}{% if pair.unit %} <span class="text-slate-500 text-xs no-underline">{{ pair.unit }}</span>{% endif %}</button>
+                    <button type="button" class="series-toggle text-left text-slate-200 hover:text-white" title="Turn on or off">{{ pair.room_name }} · {{ pair.parameter_name }}{% if pair.unit %} <span class="text-slate-500 text-xs">{{ pair.unit }}</span>{% endif %}</button>
+                    <button type="button" class="series-edit text-slate-400 hover:text-sky-300 leading-none" title="Load into the fields" aria-label="Load into the fields"><i class="fas fa-pen-to-square text-xs"></i></button>
                     <button type="button" class="series-remove text-slate-400 hover:text-rose-400 leading-none" aria-label="Remove">&times;</button>
                 </span>
                 {% endfor %}
             </div>
-            <p id="explicit-empty" class="text-[11px] text-slate-500 mt-3 {% if selected_series %}hidden{% endif %}">No individual series yet. Click a name to load the dropdowns. Uncheck a series to leave it off the next chart.</p>
+            <p id="explicit-empty" class="text-[11px] text-slate-500 mt-3 {% if selected_series %}hidden{% endif %}">No individual series yet. Click a name to turn it on or off. The pen loads it into the fields. Uncheck a series to leave it off the next chart.</p>
         </div>
 
         <div class="glass rounded-3xl p-6">
@@ -212,12 +213,13 @@
                 <span class="series-chip inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-slate-200{% if not diff.enabled %} opacity-50{% endif %}" data-key="{{ diff.key }}">
                     <input type="checkbox" class="series-enabled accent-amber-500 w-4 h-4 shrink-0" {% if diff.enabled %}checked{% endif %} title="Include this calculation" aria-label="Include this calculation">
                     <input type="hidden" name="diff" data-base="{{ diff.key }}" value="{% if diff.enabled %}{{ diff.key }}{% else %}{{ diff.key }}|0{% endif %}">
-                    <button type="button" class="series-load text-left text-sky-300 hover:text-sky-200 underline decoration-sky-400/40 hover:decoration-sky-300" title="Load into the formula" data-formula="{{ diff.label }}">{{ diff.label }}</button>
+                    <button type="button" class="series-toggle text-left text-slate-200 hover:text-white" title="Turn on or off" data-formula="{{ diff.label }}">{{ diff.label }}</button>
+                    <button type="button" class="series-edit text-slate-400 hover:text-sky-300 leading-none" title="Load into the fields" aria-label="Load into the fields"><i class="fas fa-pen-to-square text-xs"></i></button>
                     <button type="button" class="series-remove text-slate-400 hover:text-rose-400 leading-none" aria-label="Remove">&times;</button>
                 </span>
                 {% endfor %}
             </div>
-            <p id="diff-empty" class="text-[11px] text-slate-500 mt-3 {% if selected_diffs %}hidden{% endif %}">No calculations yet. The series do not have to be checked above. Click a calculation to load it into the field. Uncheck to leave it off the next chart.</p>
+            <p id="diff-empty" class="text-[11px] text-slate-500 mt-3 {% if selected_diffs %}hidden{% endif %}">No calculations yet. The series do not have to be checked above. Click a name to turn it on or off. The pen loads it into the field. Uncheck to leave it off the next chart.</p>
             <p class="text-[11px] text-slate-500 mt-1">Write Room/Parameter, numbers, + − * /, and min(), max(), avg(), range(), ah(), avp(), hdp(), dew(), mr(), lt(). min, max, and avg take two or more values. range takes one or more and is the highest minus the lowest. Those four also accept a room group: avg(Upstairs/CO2) uses every room in Upstairs. ah, avp, dew, and mr take temperature in °C and relative humidity in %. mr also takes pressure in Pa or hPa. hdp takes both rooms and a height in meters. lt(a, b) is 1 when b is greater than a, otherwise 0. Values are separated by commas and computed at each time. Parentheses group. * and / happen before + and −, so A − B * C is A − (B * C). The dropdowns insert at the cursor: a room or group inserts its name and a slash. Up to 24 series. Raw values show the result. With all recorded values, other series are paired to the first within 2 minutes. x/Parameter is for a saved parameter, not this box: it means the current room.</p>
         </div>
 
@@ -528,13 +530,23 @@ function updateCounts() {
     scheduleCompareLoad();
 }
 
-function seriesLoadButton(text) {
+function seriesToggleButton(text) {
     const label = document.createElement('button');
     label.type = 'button';
-    label.className = 'series-load text-left text-sky-300 hover:text-sky-200 underline decoration-sky-400/40 hover:decoration-sky-300';
-    label.title = 'Load this selection';
+    label.className = 'series-toggle text-left text-slate-200 hover:text-white';
+    label.title = 'Turn on or off';
     label.textContent = text;
     return label;
+}
+
+function seriesEditButton() {
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'series-edit text-slate-400 hover:text-sky-300 leading-none px-0.5';
+    edit.title = 'Load into the fields';
+    edit.setAttribute('aria-label', 'Load into the fields');
+    edit.innerHTML = '<i class="fas fa-pen-to-square text-xs"></i>';
+    return edit;
 }
 
 function setSelectValue(id, value) {
@@ -546,7 +558,7 @@ function loadChipIntoDropdowns(chip) {
     const key = chip.dataset.key || '';
     if (chip.closest('#diff-series')) {
         const input = document.getElementById('formula-input');
-        const source = chip.querySelector('.series-load');
+        const source = chip.querySelector('.series-toggle');
         const text = (source && (source.dataset.formula || source.textContent)) || '';
         if (input) {
             input.value = text.trim();
@@ -587,13 +599,14 @@ function buildSeriesChip(name, key, text) {
     input.name = name;
     input.dataset.base = key;
     input.value = key;
-    const label = seriesLoadButton(text);
+    const label = seriesToggleButton(text);
+    const edit = seriesEditButton();
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'series-remove text-slate-400 hover:text-rose-400 leading-none';
     remove.setAttribute('aria-label', 'Remove');
     remove.textContent = '×';
-    chip.append(box, input, label, remove);
+    chip.append(box, input, label, edit, remove);
     return chip;
 }
 
@@ -606,15 +619,34 @@ function bindSeriesList(wrap) {
             updateCounts();
             return;
         }
+        const editBtn = e.target.closest('.series-edit');
+        if (editBtn) {
+            const chip = editBtn.closest('.series-chip');
+            if (chip) loadChipIntoDropdowns(chip);
+            return;
+        }
+        const toggleBtn = e.target.closest('.series-toggle');
+        if (toggleBtn) {
+            const chip = toggleBtn.closest('.series-chip');
+            const box = chip && chip.querySelector('.series-enabled');
+            if (box) {
+                box.checked = !box.checked;
+                syncSeriesToken(chip);
+                updateCounts();
+            }
+            return;
+        }
         const removeBtn = e.target.closest('.series-remove');
         if (removeBtn) {
             const chip = removeBtn.closest('.series-chip');
-            if (chip) chip.remove();
+            if (!chip) return;
+            const name = chip.querySelector('.series-toggle');
+            const label = ((name && name.textContent) || 'this series').trim();
+            if (!window.confirm('Remove ' + label + '?')) return;
+            chip.remove();
             updateCounts();
             return;
         }
-        const chip = e.target.closest('.series-chip');
-        if (chip) loadChipIntoDropdowns(chip);
     });
 }
 function addExplicitSeries() {
@@ -644,7 +676,7 @@ function addDifference() {
     if (error) error.classList.add('hidden');
     if ([...document.querySelectorAll('#diff-series .series-chip')].some((chip) => chip.dataset.key === parsed.key)) return;
     const chip = buildSeriesChip('diff', parsed.key, parsed.text);
-    const label = chip.querySelector('.series-load');
+    const label = chip.querySelector('.series-toggle');
     if (label) label.dataset.formula = parsed.text;
     document.getElementById('diff-series').appendChild(chip);
     updateCounts();
@@ -1544,9 +1576,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (addDiffBtn) addDiffBtn.addEventListener('click', addDifference);
     bindFormulaInserts();
     const clearSeriesBtn = document.getElementById('clear-series-btn');
-    if (clearSeriesBtn) clearSeriesBtn.addEventListener('click', () => clearChipList('explicit-series'));
+    if (clearSeriesBtn) clearSeriesBtn.addEventListener('click', () => {
+        if (!document.querySelector('#explicit-series .series-chip')) return;
+        if (!window.confirm('Remove all individual series?')) return;
+        clearChipList('explicit-series');
+    });
     const clearDiffBtn = document.getElementById('clear-diff-btn');
-    if (clearDiffBtn) clearDiffBtn.addEventListener('click', () => clearChipList('diff-series'));
+    if (clearDiffBtn) clearDiffBtn.addEventListener('click', () => {
+        if (!document.querySelector('#diff-series .series-chip')) return;
+        if (!window.confirm('Remove all calculations?')) return;
+        clearChipList('diff-series');
+    });
     const resetBtn = document.getElementById('reset-compare-btn');
     if (resetBtn) resetBtn.addEventListener('click', resetCompare);
     document.querySelectorAll('[data-range-mode]').forEach((btn) => {
