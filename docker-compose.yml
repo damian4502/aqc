@@ -58,6 +58,21 @@ services:
     restart: always
     environment:
       DJANGO_SETTINGS_MODULE: config.settings
+
+  cache-preload:
+    build: .
+    command: python manage.py preload_chart_cache
+    volumes:
+      - .:/app
+    depends_on:
+      - db
+      - memcached
+    restart: always
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings
+      # Days of chart history to keep warm. Also: CHART_CACHE_PRELOAD_EVERY,
+      # CHART_CACHE_PRELOAD_INTERVALS, CHART_CACHE_PRELOAD_BATCH.
+      CHART_CACHE_PRELOAD_DAYS: "7"
       
 volumes:
   postgres_data:
