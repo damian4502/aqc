@@ -263,6 +263,9 @@ def invalidate_bins(room_id, parameter_id, timestamp, cache_backend=None):
     backend = cache_backend if cache_backend is not None else _django_cache()
     keys = []
     day = pd.Timestamp(local).normalize()
+    hour = pd.Timestamp(local).floor("h")
+    keys.append(pack_key(room_id, parameter_id, 0, hour))
+    keys.append(day_section_key(room_id, parameter_id, 0, day))
     for interval in KNOWN_INTERVALS:
         pack = pack_start_of(floor_bin(local, interval), interval)
         keys.append(pack_key(room_id, parameter_id, interval, pack))
@@ -591,6 +594,281 @@ def _write_day_sections(backend, pairs, pack_starts, hour_bins, day_payloads, in
                 return
 
 
+def _raw_label(timestamp):
+    ts = timestamp if isinstance(timestamp, pd.Timestamp) else pd.Timestamp(timestamp)
+    return (
+        f"{ts.year:04d}{ts.month:02d}{ts.day:02d}"
+        f"T{ts.hour:02d}{ts.minute:02d}{ts.second:02d}{ts.microsecond:06d}"
+    )
+
+
+def _parse_raw_label(label):
+    return pd.to_datetime(str(label), format="%Y%m%dT%H%M%S%f")
+
+
+def _raw_hours(start_local, end_local):
+    """Clock hours that can hold a point in ``[start, end]``."""
+    first = pd.Timestamp(start_local).floor("h")
+    last = pd.Timestamp(end_local).floor("h")
+    hours = []
+    cursor = first
+    while cursor <= last:
+        hours.append(cursor)
+        cursor += pd.Timedelta(hours=1)
+    return hours
+
+
+def _split_raw_hours(rows):
+    """``(room, parameter, hour)`` to ``{label: [sum, count]}``."""
+    packs = {}
+    for timestamp, value, room_id, parameter_id in rows:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(number):
+            continue
+        stamp = to_local_naive(timestamp)
+        hour = stamp.floor("h")
+        points = packs.setdefault((int(room_id), int(parameter_id), hour), {})
+        slot = points.get(_raw_label(stamp))
+        if slot is None:
+            points[_raw_label(stamp)] = [number, 1]
+        else:
+            slot[0] += number
+            slot[1] += 1
+    return packs
+
+
+def _raw_frame(points_by_pair):
+    """Wide frame from ``{pair_key: {timestamp: [sum, count]}}``."""
+    columns = {}
+    sums = {}
+    counts = {}
+    for key, stamps in points_by_pair.items():
+        series = {}
+        for stamp, (total, count) in stamps.items():
+            if not count:
+                continue
+            series[pd.Timestamp(stamp)] = total / count
+            sums[key] = sums.get(key, 0.0) + float(total)
+            counts[key] = counts.get(key, 0) + int(count)
+        if series:
+            columns[key] = pd.Series(series)
+    if not columns:
+        return pd.DataFrame(), {}
+    frame = pd.DataFrame(columns).sort_index()
+    frame.index = pd.DatetimeIndex(frame.index)
+    frame.index.name = "timestamp"
+    means = {key: sums[key] / counts[key] for key in sums if counts.get(key)}
+    return frame, means
+
+
+def _load_raw_pairs(pairs, start_local, end_local, fetch, cache_backend, now=None):
+    """All recorded points, read and stored as hour packs and day sections."""
+    from dashboard.series_selection import pair_key
+
+    clock = ChartSpan("bins")
+    clock.meta["pairs"] = len(pairs)
+    clock.meta["interval"] = 0
+    with clock.time("plan"):
+        now_local = to_local_naive(now if now is not None else pd.Timestamp.now(tz=LOCAL_TZ))
+        covered_end = end_local if end_local <= now_local else now_local
+        if covered_end < start_local:
+            clock.emit()
+            return pd.DataFrame(), {}
+        hours = _raw_hours(start_local, covered_end)
+    clock.meta["packs"] = len(hours)
+    backend = cache_backend if cache_backend is not None else _django_cache()
+    by_day = {}
+    for hour in hours:
+        by_day.setdefault(hour.normalize(), []).append(hour)
+    use_days = len(hours) > DAY_SECTION_PACKS
+    hour_points = {}
+    covered = set()
+    day_payloads = {}
+    if use_days:
+        key_info = {}
+        for day in by_day:
+            for room_id, parameter_id in pairs:
+                key_info[day_section_key(room_id, parameter_id, 0, day)] = (
+                    int(room_id),
+                    int(parameter_id),
+                    pd.Timestamp(day),
+                )
+        clock.meta["day_keys"] = len(key_info)
+        with clock.time("day_get"):
+            cached = _get_many(backend, key_info) if key_info else {}
+        hits = 0
+        with clock.time("day_decode"):
+            for key, (room_id, parameter_id, day) in key_info.items():
+                payload = cached.get(key)
+                stored = payload.get("hours") if isinstance(payload, dict) else None
+                if not isinstance(stored, dict) or "start" not in payload or "until" not in payload:
+                    continue
+                try:
+                    cover_start = _parse_bin_label(payload["start"])
+                    cover_until = _parse_bin_label(payload["until"])
+                except (TypeError, ValueError):
+                    continue
+                day_payloads[(room_id, parameter_id, day)] = payload
+                used = False
+                for hour in by_day.get(day, []):
+                    if hour < cover_start or hour + pd.Timedelta(hours=1) > cover_until:
+                        continue
+                    points = stored.get(bin_label(hour))
+                    if not isinstance(points, dict):
+                        continue
+                    hour_points[(room_id, parameter_id, hour)] = points
+                    covered.add((room_id, parameter_id, hour))
+                    used = True
+                if used:
+                    hits += 1
+        clock.meta["day_hits"] = hits
+    else:
+        clock.meta["day_keys"] = 0
+        clock.meta["day_hits"] = 0
+
+    key_info = {}
+    for hour in hours:
+        for room_id, parameter_id in pairs:
+            if (int(room_id), int(parameter_id), hour) in covered:
+                continue
+            key_info[pack_key(room_id, parameter_id, 0, hour)] = (
+                int(room_id),
+                int(parameter_id),
+                hour,
+            )
+    clock.meta["hour_keys"] = len(key_info)
+    with clock.time("hour_get"):
+        cached = _get_many(backend, key_info) if key_info else {}
+    missing = []
+    with clock.time("hour_decode"):
+        for key, (room_id, parameter_id, hour) in key_info.items():
+            payload = cached.get(key)
+            points = payload.get("points") if isinstance(payload, dict) else None
+            if not isinstance(points, dict):
+                missing.append((room_id, parameter_id, hour))
+                continue
+            hour_points[(room_id, parameter_id, hour)] = points
+    clock.meta["hour_hits"] = len(key_info) - len(missing)
+    clock.meta["missing"] = len(missing)
+
+    if missing:
+        by_hour = {}
+        for room_id, parameter_id, hour in missing:
+            by_hour.setdefault(pd.Timestamp(hour), []).append((int(room_id), int(parameter_id)))
+        groups = []
+        current = None
+        step = pd.Timedelta(hours=1)
+        for hour in sorted(by_hour):
+            pair_key_set = tuple(sorted(set(by_hour[hour])))
+            if current and current["pairs"] == pair_key_set and hour == current["last"] + step:
+                current["hours"].append(hour)
+                current["last"] = hour
+            else:
+                current = {
+                    "pairs": pair_key_set,
+                    "hours": [hour],
+                    "first": hour,
+                    "last": hour,
+                }
+                groups.append(current)
+        row_count = 0
+        for group in groups:
+            group_pairs = list(group["pairs"])
+            fetch_end = group["last"] + step
+            started = time.perf_counter()
+            rows = fetch(
+                group_pairs,
+                local_to_aware(group["first"]),
+                local_to_aware(fetch_end),
+            )
+            clock.add("db_fetch", started)
+            row_count += len(rows)
+            fresh = _split_raw_hours(rows)
+            started = time.perf_counter()
+            for hour in group["hours"]:
+                timeout = OPEN_TTL if hour + step > now_local else CLOSED_TTL
+                for room_id, parameter_id in group_pairs:
+                    points = fresh.get((room_id, parameter_id, pd.Timestamp(hour)), {})
+                    try:
+                        backend.set(
+                            pack_key(room_id, parameter_id, 0, hour),
+                            {"points": points},
+                            timeout,
+                        )
+                    except Exception:
+                        pass
+                    hour_points[(int(room_id), int(parameter_id), pd.Timestamp(hour))] = points
+            clock.add("store", started)
+        clock.meta["rows"] = row_count
+        clock.meta["queries"] = len(groups)
+
+    if use_days:
+        with clock.time("day_write"):
+            for day, day_hours in by_day.items():
+                for room_id, parameter_id in pairs:
+                    owned = []
+                    for hour in day_hours:
+                        points = hour_points.get((int(room_id), int(parameter_id), pd.Timestamp(hour)))
+                        if isinstance(points, dict):
+                            owned.append((pd.Timestamp(hour), points))
+                    if not owned:
+                        continue
+                    old = day_payloads.get((int(room_id), int(parameter_id), pd.Timestamp(day)))
+                    merged = {}
+                    ranges = []
+                    if isinstance(old, dict) and isinstance(old.get("hours"), dict) and "start" in old and "until" in old:
+                        try:
+                            ranges.append((_parse_bin_label(old["start"]), _parse_bin_label(old["until"])))
+                            merged.update(old["hours"])
+                        except (TypeError, ValueError):
+                            pass
+                    for hour, points in owned:
+                        ranges.append((hour, hour + pd.Timedelta(hours=1)))
+                        merged[bin_label(hour)] = points
+                    span = _union_span(ranges)
+                    if span is None:
+                        continue
+                    start, until = span
+                    timeout = OPEN_TTL if until > pd.Timestamp(now_local) else CLOSED_TTL
+                    try:
+                        backend.set(
+                            day_section_key(room_id, parameter_id, 0, day),
+                            {"hours": merged, "start": bin_label(start), "until": bin_label(until)},
+                            timeout,
+                        )
+                    except Exception:
+                        continue
+
+    with clock.time("frame"):
+        grouped = {}
+        for (room_id, parameter_id, _hour), points in hour_points.items():
+            key = pair_key(room_id, parameter_id)
+            bucket = grouped.setdefault(key, {})
+            for label, stored in points.items():
+                if not stored or len(stored) < 2:
+                    continue
+                try:
+                    stamp = _parse_raw_label(label)
+                except (TypeError, ValueError):
+                    continue
+                if stamp < start_local or stamp > covered_end:
+                    continue
+                slot = bucket.get(stamp)
+                if slot is None:
+                    bucket[stamp] = [float(stored[0]), int(stored[1])]
+                else:
+                    slot[0] += float(stored[0])
+                    slot[1] += int(stored[1])
+        frame, means = _raw_frame(grouped)
+    clock.meta["bins"] = 0 if frame.empty else len(frame)
+    clock.meta["cols"] = 0 if frame.empty else int(frame.shape[1])
+    clock.emit()
+    return frame, means
+
+
 def load_binned_pairs(
     pairs,
     start,
@@ -607,7 +885,9 @@ def load_binned_pairs(
     Returns ``(frame, raw_means)``. ``frame`` is indexed by bin start with one
     column per pair key and holds means of the points inside the request.
     ``raw_means`` is the mean of those same points (not of filled bins).
-    Interval 0 skips the cache and returns one row per recorded timestamp.
+    Interval 0, all recorded values, uses the same hour packs and day sections.
+    Each pack holds the points in that clock hour. A window longer than a day
+    is read back as one day section per calendar day.
     The window is clipped at ``now`` so a live end a year ahead does not build
     future bins, and the bin that contains now stays partial.
     """
@@ -626,21 +906,9 @@ def load_binned_pairs(
     if end_local < start_local:
         return pd.DataFrame(), {}
     if interval <= 0:
-        clock = ChartSpan("bins")
-        clock.meta["pairs"] = len(pairs)
-        clock.meta["interval"] = 0
-        with clock.time("db_fetch"):
-            rows = fetch(
-                pairs,
-                local_to_aware(start_local),
-                local_to_aware(end_local + pd.Timedelta(microseconds=1)),
-            )
-        clock.meta["rows"] = len(rows)
-        with clock.time("pivot"):
-            frame, means = _raw_pivot(rows, pairs)
-        clock.meta["bins"] = 0 if frame.empty else len(frame)
-        clock.emit()
-        return frame, means
+        return _load_raw_pairs(
+            pairs, start_local, end_local, fetch, cache_backend, now=now
+        )
 
     clock = ChartSpan("bins")
     clock.meta["pairs"] = len(pairs)

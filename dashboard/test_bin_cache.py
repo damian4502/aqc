@@ -370,6 +370,115 @@ class DaySectionTests(unittest.TestCase):
         self.assertIn(day_section_key(1, 5, 60, "2026-01-01"), cache.data)
 
 
+class RawSectionTests(unittest.TestCase):
+    def test_raw_window_reads_one_hour_pack_each(self):
+        rows = [
+            (pd.Timestamp("2026-01-01 13:00"), 1.0, 1, 5),
+            (pd.Timestamp("2026-01-01 13:30"), 2.0, 1, 5),
+            (pd.Timestamp("2026-01-01 14:00"), 4.0, 1, 5),
+        ]
+        calls = []
+        cache = _DictCache()
+        fetch = _fetch_factory(rows, calls)
+        now = datetime(2026, 1, 3)
+        cold, means = load_binned_pairs(
+            [(1, 5)],
+            datetime(2026, 1, 1, 13, 15),
+            datetime(2026, 1, 1, 14, 0),
+            0,
+            now=now,
+            fetch_rows=fetch,
+            cache_backend=cache,
+        )
+        self.assertEqual(list(cold[pair_key(1, 5)]), [2.0, 4.0])
+        self.assertAlmostEqual(means[pair_key(1, 5)], 3.0)
+        self.assertTrue(any(key.startswith("aqc:bins:v1:1:5:0:") for key in cache.data))
+        self.assertFalse(any(key.startswith("aqc:day:v1:1:5:0:") for key in cache.data))
+
+        calls.clear()
+        cache.reads.clear()
+        warm, _means = load_binned_pairs(
+            [(1, 5)],
+            datetime(2026, 1, 1, 13, 15),
+            datetime(2026, 1, 1, 14, 0),
+            0,
+            now=now,
+            fetch_rows=fetch,
+            cache_backend=cache,
+        )
+        pd.testing.assert_frame_equal(cold, warm)
+        self.assertEqual(calls, [])
+        self.assertEqual(len(_cache_reads(cache, "aqc:bins:v1:1:5:0:")), 2)
+        self.assertEqual(_cache_reads(cache, "aqc:day:"), [])
+
+    def test_raw_month_reads_day_sections(self):
+        rows = _hourly_rows("2026-01-01", 30 * 24)
+        calls = []
+        cache = _DictCache()
+        fetch = _fetch_factory(rows, calls)
+        now = datetime(2026, 2, 2)
+        start = datetime(2026, 1, 1)
+        end = datetime(2026, 1, 31)
+        cold, _means = load_binned_pairs(
+            [(1, 5)], start, end, 0, now=now, fetch_rows=fetch, cache_backend=cache
+        )
+        day_keys = [key for key in cache.data if key.startswith("aqc:day:v1:1:5:0:")]
+        self.assertGreaterEqual(len(day_keys), 30)
+
+        calls.clear()
+        cache.reads.clear()
+        warm, _means = load_binned_pairs(
+            [(1, 5)], start, end, 0, now=now, fetch_rows=fetch, cache_backend=cache
+        )
+        pd.testing.assert_frame_equal(cold, warm)
+        self.assertEqual(calls, [])
+        self.assertGreaterEqual(len(_cache_reads(cache, "aqc:day:v1:1:5:0:")), 30)
+        self.assertEqual(_cache_reads(cache, "aqc:bins:"), [])
+
+    def test_raw_invalidate_refetches_only_that_hour(self):
+        rows = _hourly_rows("2026-01-01", 48)
+        calls = []
+        cache = _DictCache()
+        fetch = _fetch_factory(rows, calls)
+        now = datetime(2026, 1, 5)
+        start = datetime(2026, 1, 1)
+        end = datetime(2026, 1, 3)
+        load_binned_pairs(
+            [(1, 5)], start, end, 0, now=now, fetch_rows=fetch, cache_backend=cache
+        )
+        self.assertIn(day_section_key(1, 5, 0, "2026-01-01"), cache.data)
+        invalidate_bins(1, 5, datetime(2026, 1, 1, 12, 30), cache_backend=cache)
+        self.assertNotIn(day_section_key(1, 5, 0, "2026-01-01"), cache.data)
+        self.assertIn(day_section_key(1, 5, 0, "2026-01-02"), cache.data)
+
+        calls.clear()
+        again, _means = load_binned_pairs(
+            [(1, 5)], start, end, 0, now=now, fetch_rows=fetch, cache_backend=cache
+        )
+        self.assertEqual(len(again), 48)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], pd.Timestamp("2026-01-01 12:00", tz="Europe/Ljubljana"))
+        self.assertEqual(calls[0][1], pd.Timestamp("2026-01-01 13:00", tz="Europe/Ljubljana"))
+
+    def test_raw_live_end_does_not_cache_future_hours(self):
+        rows = _hourly_rows("2026-01-01 13:00", 5)
+        calls = []
+        cache = _DictCache()
+        fetch = _fetch_factory(rows, calls)
+        now = datetime(2026, 1, 1, 14, 30)
+        frame, _means = load_binned_pairs(
+            [(1, 5)],
+            datetime(2026, 1, 1, 13, 0),
+            datetime(2026, 1, 3),
+            0,
+            now=now,
+            fetch_rows=fetch,
+            cache_backend=cache,
+        )
+        self.assertEqual(len(frame), 2)
+        self.assertFalse(any("T1500" in key for key in cache.data))
+
+
 class ChartTimingTests(unittest.TestCase):
     def test_bins_log_names_the_slow_stages(self):
         rows = _rows()
