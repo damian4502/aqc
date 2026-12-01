@@ -180,7 +180,9 @@
 
                 <div class="flex gap-4 items-end">
                     <div>
-                        <label class="block text-sm text-slate-400 mb-1">From</label>
+                        <label class="flex items-center gap-1.5 text-sm text-slate-400 mb-1">From
+                            {% include "dashboard/help_button.html" with help_label="About the time range" help_text="From and To bound the measurements that are compared. The buttons below fill a recent range. All ignores the two dates and uses every stored sample." %}
+                        </label>
                         <input type="datetime-local" name="start" id="start_date"
                                value="{{ start|date:'Y-m-d\TH:i' }}"
                                class="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-white focus:outline-none focus:border-blue-500">
@@ -194,7 +196,9 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1.5">Method</label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Method
+                        {% include "dashboard/help_button.html" with help_label="About the correlation method" help_text="Pearson measures how well a straight line fits the two series. Spearman compares their ranks, so a steady curve still counts and a few extreme points matter less." %}
+                    </label>
                     <select name="method" id="method"
                             class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[140px]">
                         <option value="pearson" {% if method == 'pearson' %}selected{% endif %}>Pearson r</option>
@@ -203,7 +207,9 @@
                 </div>
 
                 <div class="min-w-[220px] flex-1">
-                    <label class="block text-xs text-slate-400 mb-1.5">Resampling</label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Resampling
+                        {% include "dashboard/help_button.html" with help_label="About resampling" help_text="The first box is the bin width. All recorded values keeps every sample, so two series correlate only where their timestamps overlap. A wider bin averages the points inside it and creates more shared times. The second box fills empty bins before the correlation: Forward fill repeats the last value, Backward fill repeats the next one, Interpolation draws a line between neighbours, and 0 writes a zero." %}
+                    </label>
                     <div class="flex gap-3">
                         <select name="interval" id="interval"
                                 class="flex-1 bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
@@ -228,7 +234,9 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1.5">Ignore spikes</label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Ignore spikes
+                        {% include "dashboard/help_button.html" with help_label="About spike removal" help_text="Drops samples that jump far from their neighbours before the correlation is computed. Mild removes only the largest jumps. Aggressive removes smaller ones too. Cap clips anything still above that number. Off and an empty cap keep every sample. The cap is shared across charts." %}
+                    </label>
                     <div class="flex gap-2">
                     <select name="spike_factor" id="spike_factor"
                             class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[140px]">
@@ -246,7 +254,9 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1.5">Min. overlap</label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Min. overlap
+                        {% include "dashboard/help_button.html" with help_label="About minimum overlap" help_text="Smallest number of shared timestamps a pair must have before a correlation is shown. Pairs with fewer overlapping points are left out." %}
+                    </label>
                     <input type="number" name="min_overlap" id="min_overlap" min="5" max="500" step="1"
                            value="{{ min_overlap }}"
                            class="w-24 bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500">

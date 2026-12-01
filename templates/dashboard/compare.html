@@ -263,7 +263,9 @@
 
                 <div class="flex gap-4 items-end">
                     <div>
-                        <label class="block text-sm text-slate-400 mb-1">From</label>
+                        <label class="flex items-center gap-1.5 text-sm text-slate-400 mb-1">From
+                            {% include "dashboard/help_button.html" with help_label="About the time range" help_text="From and To bound the measurements on the chart. Range keeps both dates. Live hides To and redraws up to now. The buttons below fill a recent range and keep the current mode. All ignores the two dates and uses every stored sample." %}
+                        </label>
                         <input type="datetime-local" name="start" id="start_date"
                                value="{{ start|date:'Y-m-d\TH:i' }}"
                                class="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-white focus:outline-none focus:border-blue-500">
@@ -277,7 +279,9 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1.5">Normalize</label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Normalize
+                        {% include "dashboard/help_button.html" with help_label="About normalize" help_text="Raw values keeps each series in its own units. Min-max stretches every series from 0 to 1 so the shapes can be compared. Z-score shows how far a point sits from that series' own average, in standard deviations. The summary table stays in the original units." %}
+                    </label>
                     <select name="normalize" id="normalize"
                             class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[160px]">
                         <option value="minmax" {% if normalize == 'minmax' %}selected{% endif %}>Min-max (0–1)</option>
@@ -287,7 +291,9 @@
                 </div>
 
                 <div class="min-w-[220px] flex-1">
-                    <label class="block text-xs text-slate-400 mb-1.5">Resampling</label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Resampling
+                        {% include "dashboard/help_button.html" with help_label="About resampling" help_text="The first box is the bin width. All recorded values keeps every sample and ignores the second box. A wider bin averages the points inside it, which smooths noise but hides a short spike. The second box fills empty bins: Forward fill repeats the last value, Backward fill repeats the next one, Interpolation draws a line between neighbours, and 0 writes a zero." %}
+                    </label>
                     <div class="flex gap-3">
                         <select name="interval" id="interval"
                                 class="flex-1 bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
@@ -312,7 +318,9 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1.5">Ignore spikes</label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Ignore spikes
+                        {% include "dashboard/help_button.html" with help_label="About spike removal" help_text="Drops samples that jump far from their neighbours before the chart is drawn. Mild removes only the largest jumps. Aggressive removes smaller ones too. Cap clips anything still above that number. Off and an empty cap keep every sample. The cap is shared across charts." %}
+                    </label>
                     <div class="flex gap-2">
                     <select name="spike_factor" id="spike_factor"
                             class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[140px]">
@@ -330,7 +338,9 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1.5">Events</label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Events
+                        {% include "dashboard/help_button.html" with help_label="About events" help_text="Show draws event markers linked to the selected rooms or parameters. All also draws events that have no room or parameter, but only while Show is on." %}
+                    </label>
                     <div class="flex gap-2">
                     <label class="inline-flex items-center gap-2 h-[46px] px-4 rounded-2xl bg-slate-900 border border-slate-700 text-sm text-slate-200 cursor-pointer">
                         <input type="hidden" name="events" value="0">

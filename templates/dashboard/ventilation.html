@@ -3,28 +3,6 @@
 {% block title %}Ventilation (ACH) - Air Quality Control{% endblock %}
 
 {% block content %}
-<style>
-    .help-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 1rem;
-        height: 1rem;
-        border-radius: 9999px;
-        border: 1px solid rgb(71 85 105);
-        font-size: 10px;
-        font-weight: 600;
-        line-height: 1;
-        color: rgb(148 163 184);
-        flex: none;
-    }
-    .help-btn:hover,
-    .help-btn:focus-visible {
-        color: white;
-        border-color: rgb(148 163 184);
-        outline: none;
-    }
-</style>
 <div class="max-w-7xl mx-auto space-y-8">
 
     <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
@@ -292,8 +270,6 @@
         </div>
     </form>
 
-    <div id="help-pop" role="tooltip" class="hidden fixed z-50 w-72 rounded-2xl border border-slate-600 bg-slate-900 px-3 py-2.5 text-xs leading-relaxed text-slate-200 shadow-xl"></div>
-
     {% if compute_error %}
     <div class="glass rounded-3xl p-8 border-l-4 border-amber-500">
         <p class="text-amber-200">{{ compute_error }}</p>
@@ -521,48 +497,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const minBaselineAuto = document.getElementById('min_baseline_auto');
     if (minBaselineAuto) minBaselineAuto.addEventListener('change', syncMinBaselineAuto);
 
-    const helpPop = document.getElementById('help-pop');
-    let helpPinned = null;
-    function showHelp(btn) {
-        if (!helpPop) return;
-        helpPop.textContent = btn.getAttribute('data-help') || '';
-        helpPop.classList.remove('hidden');
-        const rect = btn.getBoundingClientRect();
-        const margin = 8;
-        const width = helpPop.offsetWidth;
-        const height = helpPop.offsetHeight;
-        let left = rect.left;
-        let top = rect.bottom + margin;
-        if (left + width > window.innerWidth - margin) left = window.innerWidth - width - margin;
-        if (left < margin) left = margin;
-        if (top + height > window.innerHeight - margin) top = Math.max(margin, rect.top - height - margin);
-        helpPop.style.left = left + 'px';
-        helpPop.style.top = top + 'px';
-    }
-    function hideHelp() {
-        helpPinned = null;
-        if (helpPop) helpPop.classList.add('hidden');
-    }
-    document.querySelectorAll('.help-btn').forEach(btn => {
-        btn.addEventListener('mouseenter', () => { if (!helpPinned) showHelp(btn); });
-        btn.addEventListener('mouseleave', () => { if (!helpPinned) helpPop.classList.add('hidden'); });
-        btn.addEventListener('focus', () => showHelp(btn));
-        btn.addEventListener('blur', () => { if (helpPinned !== btn) helpPop.classList.add('hidden'); });
-        btn.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (helpPinned === btn) hideHelp();
-            else { helpPinned = btn; showHelp(btn); }
-        });
-    });
-    document.addEventListener('click', (event) => {
-        if (!helpPinned) return;
-        if (event.target.closest('.help-btn') || event.target.closest('#help-pop')) return;
-        hideHelp();
-    });
-    document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') hideHelp();
-    });
     document.querySelectorAll('tr[data-href]').forEach(row => {
         row.addEventListener('click', (event) => {
             if (event.target.closest('a')) return;

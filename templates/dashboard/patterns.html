@@ -50,7 +50,9 @@
 
         <div class="flex flex-wrap items-end gap-5">
             <div>
-                <label class="block text-sm text-slate-400 mb-1">From</label>
+                <label class="flex items-center gap-1.5 text-sm text-slate-400 mb-1">From
+                    {% include "dashboard/help_button.html" with help_label="About the time range" help_text="From and To bound the measurements that are averaged. The buttons below fill a recent range. All ignores the two dates and uses every stored sample." %}
+                </label>
                 <input type="datetime-local" name="start" id="start_date"
                        value="{{ start|date:'Y-m-d\TH:i' }}"
                        class="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-white focus:outline-none focus:border-blue-500">
@@ -62,7 +64,9 @@
                        class="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-white focus:outline-none focus:border-blue-500">
             </div>
             <div>
-                <label class="block text-xs text-slate-400 mb-1.5">Resampling</label>
+                <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Resampling
+                    {% include "dashboard/help_button.html" with help_label="About resampling" help_text="Bin width used before the hourly and weekday averages. All recorded values keeps every sample. A wider bin smooths noise first, so a short spike contributes less to the hour-of-day mean." %}
+                </label>
                 <select name="interval" id="interval"
                         class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[180px]">
                     <option value="0"    {% if interval == 0 %}selected{% endif %}>All recorded values</option>
@@ -77,7 +81,9 @@
                 </p>
             </div>
             <div>
-                <label class="block text-xs text-slate-400 mb-1.5">Ignore spikes</label>
+                <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Ignore spikes
+                    {% include "dashboard/help_button.html" with help_label="About spike removal" help_text="Drops samples that jump far from their neighbours before the averages are computed. Mild removes only the largest jumps. Aggressive removes smaller ones too. Cap clips anything still above that number. Off and an empty cap keep every sample. The cap is shared across charts." %}
+                </label>
                 <div class="flex gap-2">
                 <select name="spike_factor" id="spike_factor"
                         class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[140px]">

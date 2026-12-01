@@ -157,7 +157,9 @@
         <!-- Date range pickers -->
 <div class="flex flex-wrap gap-4 items-end">
     <div>
-        <label class="block text-sm text-slate-400 mb-1">Period</label>
+        <label class="flex items-center gap-1.5 text-sm text-slate-400 mb-1">Period
+            {% include "dashboard/help_button.html" with help_label="About the period" help_text="Range uses From and To as a fixed window. Live hides To and keeps the chart ending at now, redrawing at the resampling interval. The quick buttons keep whichever mode is selected." %}
+        </label>
         <div id="range-mode" data-initial="{{ chart_range_mode|default:'fixed' }}" class="inline-flex rounded-2xl bg-slate-900 border border-slate-700 p-1">
             <button type="button" data-range-mode="fixed" class="range-mode-btn px-4 py-2.5 text-sm rounded-xl transition-all {% if chart_range_mode != 'live' %}bg-blue-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">Range</button>
             <button type="button" data-range-mode="live" class="range-mode-btn px-4 py-2.5 text-sm rounded-xl transition-all {% if chart_range_mode == 'live' %}bg-blue-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">Live</button>
@@ -183,7 +185,9 @@
 
         <!-- Resampling settings -->
         <div class="flex-1 min-w-[280px]">
-            <label class="block text-xs text-slate-400 mb-1.5">Resampling</label>
+            <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Resampling
+                {% include "dashboard/help_button.html" with help_label="About resampling" help_text="The first box is the bin width. All recorded values keeps every sample and ignores the second box. A wider bin averages the points inside it, which smooths noise but hides a short spike. The second box fills empty bins: Forward fill repeats the last value, Backward fill repeats the next one, Interpolation draws a line between neighbours, and 0 writes a zero." %}
+            </label>
             <div class="flex gap-3">
                 <select name="interval" id="interval" class="flex-1 bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
                     <option value="0"   {% if interval == 0 %}selected{% endif %}>All recorded values</option>
@@ -265,7 +269,9 @@
             </button>
 
 <div>
-    <label class="block text-xs text-slate-400 mb-1.5">Ignore spikes</label>
+    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Ignore spikes
+        {% include "dashboard/help_button.html" with help_label="About spike removal" help_text="Drops samples that jump far from their neighbours before the chart is drawn. Mild removes only the largest jumps. Aggressive removes smaller ones too. Cap clips anything still above that number. Off and an empty cap keep every sample. The cap is shared across charts." %}
+    </label>
     <div class="flex gap-2">
     <select name="spike_factor" id="spike_factor"
             class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[140px]">
@@ -287,6 +293,7 @@
            {% if show_events %}checked{% endif %}>
     Events
 </label>
+{% include "dashboard/help_button.html" with help_label="About events" help_text="Events draws markers linked to this parameter. All also draws events that have no room or parameter, but only while Events is on." %}
 <label class="inline-flex items-center gap-2 h-[46px] px-4 rounded-2xl bg-slate-900 border border-slate-700 text-sm text-slate-200 cursor-pointer self-end"
        title="Show every event in this time range, including events with no room or parameter. Applies only while Events is on.">
     <input type="checkbox" id="show-all-events" class="accent-emerald-500 w-4 h-4"
