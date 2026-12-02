@@ -75,6 +75,13 @@ class Command(BaseCommand):
         )
         batch = parse_batch(settings.CHART_CACHE_PRELOAD_BATCH)
         once = options["once"]
+        log.info(
+            "chart preload config days=%s every=%ss batch=%s intervals=%s",
+            days,
+            every,
+            batch,
+            ",".join(str(item) for item in intervals),
+        )
         while True:
             close_old_connections()
             try:
@@ -83,4 +90,5 @@ class Command(BaseCommand):
                 log.exception("chart preload failed")
             if once:
                 return
+            log.info("chart preload sleeping %ss", every)
             time.sleep(every)

@@ -13,6 +13,13 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 from pathlib import Path
 import os
 
+from dashboard.cache_preload import (
+    DEFAULT_BATCH,
+    DEFAULT_DAYS,
+    DEFAULT_EVERY_SECONDS,
+    DEFAULT_INTERVALS,
+)
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -31,15 +38,17 @@ def _env_int(name, default, minimum):
 
 
 # How far back the cache-preload service fills chart hour and day sections.
-CHART_CACHE_PRELOAD_DAYS = _env_int("CHART_CACHE_PRELOAD_DAYS", 7, 1)
+# Defaults live in dashboard.cache_preload so one constant drives the service.
+CHART_CACHE_PRELOAD_DAYS = _env_int("CHART_CACHE_PRELOAD_DAYS", DEFAULT_DAYS, 1)
 # Seconds between preload passes. The open hour expires quickly, so this
 # also refreshes sections a new measurement just invalidated.
-CHART_CACHE_PRELOAD_EVERY = _env_int("CHART_CACHE_PRELOAD_EVERY", 300, 30)
+CHART_CACHE_PRELOAD_EVERY = _env_int("CHART_CACHE_PRELOAD_EVERY", DEFAULT_EVERY_SECONDS, 30)
 # Pairs loaded together. Smaller batches keep each database read bounded.
-CHART_CACHE_PRELOAD_BATCH = _env_int("CHART_CACHE_PRELOAD_BATCH", 8, 1)
+CHART_CACHE_PRELOAD_BATCH = _env_int("CHART_CACHE_PRELOAD_BATCH", DEFAULT_BATCH, 1)
 # 0 is "all recorded values". Order is the order the service warms them.
 CHART_CACHE_PRELOAD_INTERVALS = os.environ.get(
-    "CHART_CACHE_PRELOAD_INTERVALS", "1,5,15,60,1440,0"
+    "CHART_CACHE_PRELOAD_INTERVALS",
+    ",".join(str(item) for item in DEFAULT_INTERVALS),
 )
 
 
