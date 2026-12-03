@@ -224,6 +224,81 @@ def _parse_bin_label(label):
     return pd.to_datetime(str(label), format="%Y%m%dT%H%M")
 
 
+def _label_code(label):
+    """``YYYYMMDDTHHMM`` as one integer, so a day section can be an array."""
+    return int(label[:8]) * 10000 + int(label[9:])
+
+
+def _code_label(code):
+    code = int(code)
+    day, hhmm = divmod(code, 10000)
+    return f"{day:08d}T{hhmm:04d}"
+
+
+def _compact_bins(bins):
+    """Sort a label dict into parallel arrays. Empty slots stay, with count 0."""
+    length = len(bins)
+    codes = np.empty(length, dtype=np.int64)
+    sums = np.zeros(length, dtype=np.float64)
+    counts = np.zeros(length, dtype=np.int32)
+    for index, (label, stored) in enumerate(bins.items()):
+        codes[index] = _label_code(label)
+        if stored:
+            sums[index] = stored[0]
+            counts[index] = stored[1]
+    order = np.argsort(codes, kind="mergesort")
+    return codes[order], sums[order], counts[order]
+
+
+def _bins_as_dict(payload):
+    """Label dict from either the old day section or the compact arrays."""
+    if not isinstance(payload, dict):
+        return None
+    bins = payload.get("bins")
+    if isinstance(bins, dict):
+        return bins
+    if payload.get("codes") is None:
+        return None
+    restored = {}
+    for code, total, count in zip(payload["codes"], payload["sums"], payload["counts"]):
+        restored[_code_label(code)] = None if int(count) == 0 else [float(total), int(count)]
+    return restored
+
+
+def _compact_payload(payload):
+    bins = _bins_as_dict(payload)
+    if bins is None or "start" not in payload or "until" not in payload:
+        return None
+    codes, sums, counts = _compact_bins(bins)
+    return {
+        "start": payload["start"],
+        "until": payload["until"],
+        "codes": codes,
+        "sums": sums,
+        "counts": counts,
+    }
+
+
+def _bin_table(payload):
+    """Dict for an old section, or sorted arrays for a compact one."""
+    if not isinstance(payload, dict) or "start" not in payload or "until" not in payload:
+        return None
+    bins = payload.get("bins")
+    if isinstance(bins, dict):
+        return bins
+    if payload.get("codes") is None:
+        return None
+    return (payload["codes"], payload["sums"], payload["counts"])
+
+
+def _section_timeout(until_label, now_local):
+    try:
+        until = _parse_bin_label(until_label)
+    except (TypeError, ValueError):
+        return CLOSED_TTL
+    return OPEN_TTL if until > pd.Timestamp(now_local) else CLOSED_TTL
+
+
 def _pack_bins(pack_start, interval_minutes):
     start = pd.Timestamp(pack_start)
     end = pack_end_of(start, interval_minutes)
@@ -500,6 +575,8 @@ def _slot_index(pack_starts, first, last, interval):
 
 def _take_slots(totals, room_id, parameter_id, bins, slots):
     """Copy stored sums into ``totals``. False when any slot label is absent."""
+    if isinstance(bins, tuple):
+        return _take_coded_slots(totals, room_id, parameter_id, bins, slots)
     pending = []
     for ts, label in slots:
         try:
@@ -510,6 +587,27 @@ def _take_slots(totals, room_id, parameter_id, bins, slots):
             pending.append((ts, stored))
     for ts, stored in pending:
         totals[(room_id, parameter_id, ts)] = [float(stored[0]), int(stored[1])]
+    return True
+
+
+def _take_coded_slots(totals, room_id, parameter_id, table, slots):
+    codes, sums, counts = table
+    if not slots:
+        return True
+    if len(codes) == 0:
+        return False
+    slot_codes = np.empty(len(slots), dtype=np.int64)
+    for index, (_ts, label) in enumerate(slots):
+        slot_codes[index] = _label_code(label)
+    found = np.searchsorted(codes, slot_codes)
+    in_range = found < len(codes)
+    safe = np.minimum(found, len(codes) - 1)
+    if not np.all(in_range & (codes[safe] == slot_codes)):
+        return False
+    for index, (ts, _label) in enumerate(slots):
+        count = int(counts[found[index]])
+        if count:
+            totals[(room_id, parameter_id, ts)] = [float(sums[found[index]]), count]
     return True
 
 
@@ -535,7 +633,7 @@ def _use_day_sections(interval, pack_starts):
     return int(interval) < 1440 and len(pack_starts) > DAY_SECTION_PACKS
 
 
-def _read_day_sections(backend, pairs, pack_starts, first, last, interval, clock, needed_by_pack):
+def _read_day_sections(backend, pairs, pack_starts, first, last, interval, clock, needed_by_pack, now_local):
     """Fill totals from day sections. Return hours those sections already cover."""
     packs = [pd.Timestamp(pack) for pack in pack_starts]
     by_day = {}
@@ -559,9 +657,19 @@ def _read_day_sections(backend, pairs, pack_starts, first, last, interval, clock
     with clock.time("day_decode"):
         for key, (room_id, parameter_id, day) in key_info.items():
             payload = cached.get(key)
-            bins = payload.get("bins") if isinstance(payload, dict) else None
-            if not isinstance(bins, dict) or "start" not in payload or "until" not in payload:
+            table = _bin_table(payload)
+            if table is None:
                 continue
+            if isinstance(table, dict):
+                compact = _compact_payload(payload)
+                if compact is not None:
+                    try:
+                        backend.set(key, compact, _section_timeout(compact["until"], now_local))
+                    except Exception:
+                        compact = None
+                    if compact is not None:
+                        payload = compact
+                        table = (compact["codes"], compact["sums"], compact["counts"])
             try:
                 cover_start = _parse_bin_label(payload["start"])
                 cover_until = _parse_bin_label(payload["until"])
@@ -575,7 +683,7 @@ def _read_day_sections(backend, pairs, pack_starts, first, last, interval, clock
                     continue
                 if slots[0][0] < cover_start or slots[-1][0] >= cover_until:
                     continue
-                if _take_slots(totals, room_id, parameter_id, bins, slots):
+                if _take_slots(totals, room_id, parameter_id, table, slots):
                     covered.add((room_id, parameter_id, pack))
                     used = True
             if used:
@@ -604,10 +712,11 @@ def _write_day_sections(backend, pairs, pack_starts, hour_bins, day_payloads, in
                 continue
             merged = {}
             ranges = []
-            if isinstance(old, dict) and old.get("bins") and "start" in old and "until" in old:
+            old_bins = _bins_as_dict(old) if isinstance(old, dict) else None
+            if old_bins is not None and "start" in old and "until" in old:
                 try:
                     ranges.append((_parse_bin_label(old["start"]), _parse_bin_label(old["until"])))
-                    merged.update(old["bins"])
+                    merged.update(old_bins)
                 except (TypeError, ValueError):
                     pass
             for pack, bins in owned:
@@ -618,10 +727,17 @@ def _write_day_sections(backend, pairs, pack_starts, hour_bins, day_payloads, in
                 continue
             start, until = span
             timeout = OPEN_TTL if until > pd.Timestamp(now_local) else CLOSED_TTL
+            compact = _compact_payload({
+                "bins": merged,
+                "start": bin_label(start),
+                "until": bin_label(until),
+            })
+            if compact is None:
+                continue
             try:
                 backend.set(
                     day_section_key(room_id, parameter_id, interval, day),
-                    {"bins": merged, "start": bin_label(start), "until": bin_label(until)},
+                    compact,
                     timeout,
                 )
             except Exception:
@@ -981,7 +1097,7 @@ def load_binned_pairs(
     day_payloads = {}
     if _use_day_sections(interval, pack_starts):
         day_totals, covered, day_payloads = _read_day_sections(
-            backend, pairs, pack_starts, first, last, interval, clock, needed_by_pack
+            backend, pairs, pack_starts, first, last, interval, clock, needed_by_pack, now_local
         )
     totals = dict(day_totals)
     key_info = {}

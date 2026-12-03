@@ -10,6 +10,7 @@ pytz
 channels
 channels-redis
 redis
+hiredis
 daphne
 scipy
 uvicorn[standard]
