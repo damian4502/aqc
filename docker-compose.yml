@@ -34,7 +34,7 @@ services:
       - --dir
       - /data
       - --maxmemory
-      - 256mb
+      - 2gb
       - --maxmemory-policy
       - allkeys-lru
     volumes:
