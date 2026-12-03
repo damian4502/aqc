@@ -21,7 +21,7 @@ from dashboard.chart_colors import PALETTE as SERIES_COLORS
 from dashboard.correlations import make_series_label
 
 
-MAX_SERIES = 24
+MAX_SERIES = 48
 MAX_EVENTS = 30
 VALID_NORMALIZE = ("off", "minmax", "zscore")
 DEFAULT_NORMALIZE = "minmax"
@@ -581,6 +581,24 @@ def compare_view(request):
     )
     disabled_explicit = {pair for pair, enabled in series_entries if not enabled}
     series_pairs = [pair for pair in series_pairs if pair not in disabled_explicit]
+    requested_pairs = list(series_pairs)
+    room_bound_ids = {param.id for param in parameters if param.is_room_bound}
+    if series_pairs:
+        from dashboard.bin_cache import distinct_measurement_pairs
+
+        present = {
+            (int(room_id), int(parameter_id))
+            for room_id, parameter_id in distinct_measurement_pairs(
+                None if all_data else start_date,
+                None if all_data else end_date,
+                all_data=all_data,
+            )
+            if room_id is not None and parameter_id is not None
+        }
+        series_pairs = [
+            pair for pair in series_pairs
+            if pair[1] in room_bound_ids or pair in present
+        ]
     pair_room_ids = {room_id for room_id, _param_id in series_pairs}
     pair_parameter_ids = {param_id for _room_id, param_id in series_pairs}
     pair_rooms = [room for room in rooms if room.id in pair_room_ids]
@@ -589,18 +607,57 @@ def compare_view(request):
     include_parameter = len(pair_parameters) != 1
     difference_specs = enabled_diffs
     n_series_selected = len(series_pairs) + len(calculated_series_ids) + len(difference_specs)
-    selected_series = [
-        {
+    selected_series = []
+    seen_chips = set()
+
+    def add_pair_chip(room_id, param_id, enabled):
+        param = parameter_by_id.get(param_id)
+        room = room_by_id.get(room_id)
+        if param is None or room is None:
+            return
+        if param.is_calculated and not param.is_room_bound:
+            add_calculated_chip(param_id, enabled)
+            return
+        key = pair_key(room_id, param_id)
+        if key in seen_chips:
+            return
+        seen_chips.add(key)
+        selected_series.append({
             "room_id": room_id,
             "parameter_id": param_id,
-            "room_name": room_by_id[room_id].name,
-            "parameter_name": parameter_by_id[param_id].name,
-            "unit": parameter_by_id[param_id].unit or "",
-            "key": pair_key(room_id, param_id),
+            "room_name": room.name,
+            "parameter_name": param.name,
+            "unit": param.unit or "",
+            "key": key,
             "enabled": enabled,
-        }
-        for (room_id, param_id), enabled in series_entries
-    ]
+            "calculated": False,
+        })
+
+    def add_calculated_chip(param_id, enabled):
+        param = parameter_by_id.get(param_id)
+        if param is None:
+            return
+        key = f"c:{int(param_id)}"
+        if key in seen_chips:
+            return
+        seen_chips.add(key)
+        selected_series.append({
+            "room_id": None,
+            "parameter_id": int(param_id),
+            "room_name": "",
+            "parameter_name": param.name,
+            "unit": param.unit or "",
+            "key": key,
+            "enabled": enabled,
+            "calculated": True,
+        })
+
+    for (room_id, param_id), enabled in series_entries:
+        add_pair_chip(room_id, param_id, enabled)
+    for room_id, param_id in requested_pairs:
+        add_pair_chip(room_id, param_id, True)
+    for param_id in calculated_series_ids:
+        add_calculated_chip(param_id, True)
 
     def _series_name(room_id, parameter_id):
         if room_id == "x":
@@ -642,15 +699,18 @@ def compare_view(request):
 
     if should_compute and n_series_selected > MAX_SERIES:
         compute_error = (
-            f"That selection would build {n_series_selected} series "
-            f"(limit is {MAX_SERIES}). Uncheck some rooms or parameters, "
-            "or add only the individual series you need."
+            f"That selection has {n_series_selected} series with data "
+            f"(limit is {MAX_SERIES}). Series with no measurements in this "
+            "period are not counted."
         )
         should_compute = False
-    elif has_query_selection and n_series_selected == 0 and (series_entries or diff_entries):
+    elif has_query_selection and n_series_selected == 0 and not requested_pairs and not calculated_series_ids and (series_entries or diff_entries):
         compute_error = "Every series and calculation is disabled."
+    elif has_query_selection and n_series_selected == 0 and (requested_pairs or calculated_series_ids):
+        compute_error = "None of the selected series have measurements in this period."
+        should_compute = False
     elif has_query_selection and n_series_selected == 0:
-        compute_error = "Select at least one room and one parameter, or add an individual series."
+        compute_error = "Add a series or a calculation."
 
     response_format = (request.GET.get("format") or "").strip().lower()
     # The page itself stays light. The chart is fetched as JSON, the same way
