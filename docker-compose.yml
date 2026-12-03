@@ -19,11 +19,28 @@ services:
         - "9001:9001"              # MQTT port
       volumes:
         - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
-  memcached:
-    image: memcached
+  redis-cache:
+    image: redis:alpine
     restart: always
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --save
+      - "60"
+      - "1000"
+      - --dir
+      - /data
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+    volumes:
+      - redis_cache_data:/data
     ports:
-    - "11211:11211"
+      - "6380:6379"
 
   redis:
     image: redis:alpine
@@ -41,6 +58,7 @@ services:
     depends_on:
       - db
       - redis
+      - redis-cache
     environment:
       DJANGO_SETTINGS_MODULE: config.settings
     entrypoint: ["sh", "-c", "python manage.py collectstatic --noinput && python manage.py runserver 0.0.0.0:8000"]
@@ -54,7 +72,7 @@ services:
       - db
       - redis
       - mqtt
-      - memcached
+      - redis-cache
     restart: always
     environment:
       DJANGO_SETTINGS_MODULE: config.settings
@@ -66,7 +84,7 @@ services:
       - .:/app
     depends_on:
       - db
-      - memcached
+      - redis-cache
     restart: always
     environment:
       DJANGO_SETTINGS_MODULE: config.settings
@@ -76,3 +94,4 @@ services:
       
 volumes:
   postgres_data:
+  redis_cache_data:

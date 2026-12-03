@@ -9,8 +9,7 @@ paho-mqtt
 pytz
 channels
 channels-redis
+redis
 daphne
 scipy
 uvicorn[standard]
-memcache
-pymemcache
