@@ -20,6 +20,7 @@ import logging
 import math
 import time
 
+import numpy as np
 import pandas as pd
 
 _chart_log = logging.getLogger("aqc.chart")
@@ -372,39 +373,50 @@ def _aggregate(rows, interval):
     return totals
 
 
-def _mean_frame(totals, pairs):
+def _assemble_bins(totals, pairs):
+    """Wide mean frame plus the mean of the recorded points behind those bins.
+
+    ``DataFrame`` from a dict of timestamp dicts sorts and aligns every label
+    in Python. Ten thousand one-minute bins spend most of the chart's frame
+    stage there, so the columns are filled from int64 arrays instead.
+    """
     from dashboard.series_selection import pair_key
 
     wanted = {(int(room_id), int(parameter_id)) for room_id, parameter_id in pairs}
-    columns = {}
+    stamps = {}
+    values = {}
+    order = []
+    sums = {}
+    counts = {}
     for (room_id, parameter_id, bin_start), (total, count) in totals.items():
         if (room_id, parameter_id) not in wanted or not count:
             continue
         key = pair_key(room_id, parameter_id)
-        columns.setdefault(key, {})[pd.Timestamp(bin_start)] = total / count
-    if not columns:
-        return pd.DataFrame()
-    frame = pd.DataFrame(columns)
-    frame.index = pd.DatetimeIndex(frame.index)
-    frame = frame.sort_index()
-    frame.index.name = "timestamp"
-    return frame
-
-
-def _raw_means(totals, pairs):
-    """Mean of the recorded points that landed in the included bins."""
-    from dashboard.series_selection import pair_key
-
-    wanted = {(int(room_id), int(parameter_id)) for room_id, parameter_id in pairs}
-    sums = {}
-    counts = {}
-    for (room_id, parameter_id, _bin_start), (total, count) in totals.items():
-        if (room_id, parameter_id) not in wanted or not count:
-            continue
-        key = pair_key(room_id, parameter_id)
-        sums[key] = sums.get(key, 0.0) + float(total)
-        counts[key] = counts.get(key, 0) + int(count)
-    return {key: sums[key] / counts[key] for key in sums if counts.get(key)}
+        ns = bin_start.value if isinstance(bin_start, pd.Timestamp) else pd.Timestamp(bin_start).value
+        bucket = stamps.get(key)
+        if bucket is None:
+            stamps[key] = [ns]
+            values[key] = [total / count]
+            order.append(key)
+            sums[key] = float(total)
+            counts[key] = int(count)
+        else:
+            bucket.append(ns)
+            values[key].append(total / count)
+            sums[key] += float(total)
+            counts[key] += int(count)
+    means = {key: sums[key] / counts[key] for key in order if counts[key]}
+    if not order:
+        return pd.DataFrame(), means
+    all_ns = np.unique(np.concatenate([np.asarray(stamps[key], dtype=np.int64) for key in order]))
+    index = pd.DatetimeIndex(all_ns, name="timestamp")
+    data = {}
+    width = all_ns.shape[0]
+    for key in order:
+        column = np.full(width, np.nan)
+        column[np.searchsorted(all_ns, np.asarray(stamps[key], dtype=np.int64))] = values[key]
+        data[key] = column
+    return pd.DataFrame(data, index=index, columns=order), means
 
 
 def _raw_pivot(rows, pairs):
@@ -1095,7 +1107,7 @@ def load_binned_pairs(
                         totals[key] = value
 
     with clock.time("frame"):
-        frame, means = _mean_frame(totals, pairs), _raw_means(totals, pairs)
+        frame, means = _assemble_bins(totals, pairs)
     clock.meta["bins"] = 0 if frame.empty else len(frame)
     clock.meta["cols"] = 0 if frame.empty else int(frame.shape[1])
     clock.emit()
