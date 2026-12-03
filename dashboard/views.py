@@ -1,4 +1,5 @@
 from django.shortcuts import render
+import contextvars
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -922,6 +923,9 @@ def format_spike_ceiling(value) -> str:
     return format(ceiling, ".12g")
 
 
+_last_chart_pairs = contextvars.ContextVar("aqc_last_chart_pairs", default=())
+
+
 def chart_data(request):
     from django.utils.dateparse import parse_datetime
     """Returns Plotly JSON for dynamic loading in JS."""
@@ -1022,6 +1026,7 @@ def chart_data(request):
             spike_factor,
             spike_ceiling,
         )
+    clock.note_pairs(_last_chart_pairs.get())
     empty = resampled is None or getattr(resampled, "empty", True)
     clock.meta["rows"] = 0 if empty else len(resampled)
     clock.meta["cols"] = 0 if empty else int(resampled.shape[1])
@@ -1155,6 +1160,7 @@ def _chart_resampled(room, parameter, start, end, all_data, interval_minutes, fi
     clock.meta["room"] = getattr(room, "id", "-")
     clock.meta["parameter"] = getattr(parameter, "id", "-")
     frame = pd.DataFrame()
+    logged_pairs = []
     try:
         if parameter is not None and parameter.is_room_bound:
             with clock.time("formula"):
@@ -1170,6 +1176,7 @@ def _chart_resampled(room, parameter, start, end, all_data, interval_minutes, fi
                 if not room_ids:
                     return frame
                 pairs = [(room_id, parameter.id) for room_id in room_ids]
+                logged_pairs = pairs
                 keyed, _calculated, _rooms, _parameters, _formulas = _load_formula_frame(
                     pairs, [], start, end, all_data, interval_minutes, fill_method, spike_factor, spike_ceiling
                 )
@@ -1180,6 +1187,7 @@ def _chart_resampled(room, parameter, start, end, all_data, interval_minutes, fi
             return frame
 
         if parameter is not None and parameter.is_calculated:
+            logged_pairs = [f"calc:{int(parameter.id)}"]
             with clock.time("formula"):
                 try:
                     series = evaluate_saved_formula(
@@ -1209,6 +1217,7 @@ def _chart_resampled(room, parameter, start, end, all_data, interval_minutes, fi
                 all_data=all_data,
             )
         clock.meta["pairs"] = len(pairs)
+        logged_pairs = list(pairs)
         if pairs:
             with clock.time("cache"):
                 keyed, _means = load_resampled_pairs(
@@ -1239,6 +1248,7 @@ def _chart_resampled(room, parameter, start, end, all_data, interval_minutes, fi
                 for item in Parameter.objects.all():
                     if not item.is_room_bound:
                         continue
+                    logged_pairs.append((room.id, item.id))
                     keyed, _calculated, _rooms, _parameters, _formulas = _load_formula_frame(
                         [(room.id, item.id)],
                         [],
@@ -1259,9 +1269,11 @@ def _chart_resampled(room, parameter, start, end, all_data, interval_minutes, fi
         return frame
     finally:
         empty = frame is None or getattr(frame, "empty", True)
+        clock.note_pairs(logged_pairs)
         clock.meta["rows"] = 0 if empty else len(frame)
         clock.meta["cols"] = 0 if empty else int(frame.shape[1])
         clock.emit()
+        _last_chart_pairs.set(clock.pair_list)
 
 
 def _pattern_source(room, parameter, rooms, parameters, start, end, all_data, interval_minutes, spike_factor, spike_ceiling):

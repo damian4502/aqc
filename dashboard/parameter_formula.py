@@ -390,6 +390,7 @@ def load_keyed_with_calculations(
             seen_load.add(pair)
             load_pairs.append(pair)
     clock = ChartSpan("formula")
+    clock.note_pairs(load_pairs)
     clock.meta["pairs"] = len(load_pairs)
     clock.meta["calculated"] = len(list(calculated_ids or []))
     if not load_pairs:

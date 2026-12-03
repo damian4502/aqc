@@ -1,11 +1,13 @@
 """Bin cache reuses closed resample buckets when a chart range grows."""
 
 import unittest
+import time
 from datetime import datetime
 
 import pandas as pd
 
 from dashboard.bin_cache import (
+    ChartSpan,
     _DictCache,
     day_section_key,
     floor_bin,
@@ -498,8 +500,17 @@ class ChartTimingTests(unittest.TestCase):
         line = "\n".join(caught.output)
         self.assertIn("chart bins", line)
         self.assertIn("slowest=", line)
+        self.assertIn("for=1:5", line)
         for stage in ("plan=", "hour_get=", "hour_decode=", "db_fetch=", "aggregate=", "store=", "frame="):
             self.assertIn(stage, line)
+
+    def test_emit_lists_each_pair_once(self):
+        clock = ChartSpan("series")
+        clock.note_pairs([(2, 9), (2, 9), "calc:4", (1, 5)])
+        clock.add("plan", time.perf_counter())
+        with self.assertLogs("aqc.chart", level="INFO") as caught:
+            clock.emit()
+        self.assertIn("for=2:9,calc:4,1:5", "\n".join(caught.output))
 
 
 class LabelFrameTests(unittest.TestCase):

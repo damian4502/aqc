@@ -41,6 +41,7 @@ class ChartSpan:
         self.started = time.perf_counter()
         self.parts = {}
         self.meta = {}
+        self.pair_list = ()
 
     def add(self, name, started):
         elapsed = (time.perf_counter() - started) * 1000
@@ -48,6 +49,25 @@ class ChartSpan:
 
     def time(self, name):
         return _ChartTick(self, name)
+
+    def note_pairs(self, pairs):
+        """Remember the room:parameter pairs this stage actually loaded."""
+        found = []
+        seen = set()
+        for pair in pairs or []:
+            if isinstance(pair, str):
+                text = pair.strip()
+            else:
+                try:
+                    room_id, parameter_id = pair
+                    text = f"{int(room_id)}:{int(parameter_id)}"
+                except (TypeError, ValueError):
+                    continue
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            found.append(text)
+        self.pair_list = tuple(found)
 
     def emit(self):
         if not self.parts:
@@ -60,13 +80,15 @@ class ChartSpan:
         slowest = max(parts, key=parts.get)
         body = " ".join(f"{name}={ms:.1f}ms" for name, ms in parts.items())
         meta = " ".join(f"{key}={value}" for key, value in self.meta.items())
+        pair_text = f" for={','.join(self.pair_list)}" if self.pair_list else ""
         _chart_log.info(
-            "chart %s total=%.1fms slowest=%s %s | %s",
+            "chart %s total=%.1fms slowest=%s %s | %s%s",
             self.kind,
             total,
             slowest,
             body,
             meta,
+            pair_text,
         )
 
 
@@ -669,6 +691,7 @@ def _load_raw_pairs(pairs, start_local, end_local, fetch, cache_backend, now=Non
     from dashboard.series_selection import pair_key
 
     clock = ChartSpan("bins")
+    clock.note_pairs(pairs)
     clock.meta["pairs"] = len(pairs)
     clock.meta["interval"] = 0
     with clock.time("plan"):
@@ -911,6 +934,7 @@ def load_binned_pairs(
         )
 
     clock = ChartSpan("bins")
+    clock.note_pairs(pairs)
     clock.meta["pairs"] = len(pairs)
     clock.meta["interval"] = interval
     with clock.time("plan"):
@@ -1103,8 +1127,10 @@ def load_resampled_pairs(
     same spike, ceiling, and fill rules as a chart that read the rows directly.
     One point per bin makes that second resample keep the mean and rebuild gaps.
     """
+    pairs = list(pairs)
     clock = ChartSpan("resample")
-    clock.meta["pairs"] = len(list(pairs))
+    clock.note_pairs(pairs)
+    clock.meta["pairs"] = len(pairs)
     clock.meta["interval"] = normalize_interval(interval_minutes)
     with clock.time("bins"):
         binned, raw_means = load_binned_pairs(

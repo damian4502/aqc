@@ -669,6 +669,9 @@ def compare_view(request):
     clock = ChartSpan("compare")
     clock.meta["interval"] = interval_minutes
     clock.meta["series"] = n_series_selected
+    clock.note_pairs(
+        list(series_pairs) + [f"calc:{int(param_id)}" for param_id in calculated_series_ids]
+    )
 
     if should_compute:
         from dashboard.parameter_formula import (
