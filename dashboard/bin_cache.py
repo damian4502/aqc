@@ -790,34 +790,123 @@ def _split_raw_hours(rows):
     return packs
 
 
-def _raw_frame(points_by_pair):
-    """Wide frame from ``{pair_key: {timestamp: [sum, count]}}``."""
-    columns = {}
-    sums = {}
-    counts = {}
-    for key, stamps in points_by_pair.items():
-        series = {}
-        for stamp, (total, count) in stamps.items():
-            if not count:
+def _civil_ns(year, month, day, hour, minute, second, microsecond):
+    """Naive UTC nanoseconds, matching ``Timestamp.value`` for these fields."""
+    year = year - (month <= 2)
+    era = np.where(year >= 0, year, year - 399) // 400
+    yoe = year - era * 400
+    doy = (153 * (month + np.where(month > 2, -3, 9)) + 2) // 5 + day - 1
+    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    days = era * 146097 + doe - 719468
+    return (((days * 24 + hour) * 60 + minute) * 60 + second) * 1_000_000_000 + microsecond * 1000
+
+
+def _raw_label_ns(labels):
+    """``YYYYMMDDTHHMMSSFFFFFF`` labels as nanoseconds. Invalid labels are NaN-skipped."""
+    length = len(labels)
+    year = np.empty(length, dtype=np.int64)
+    month = np.empty(length, dtype=np.int64)
+    day = np.empty(length, dtype=np.int64)
+    hour = np.empty(length, dtype=np.int64)
+    minute = np.empty(length, dtype=np.int64)
+    second = np.empty(length, dtype=np.int64)
+    micro = np.empty(length, dtype=np.int64)
+    ok = np.ones(length, dtype=bool)
+    for index, label in enumerate(labels):
+        if not isinstance(label, str) or len(label) < 21 or label[8] != "T":
+            ok[index] = False
+            continue
+        try:
+            year[index] = int(label[0:4])
+            month[index] = int(label[4:6])
+            day[index] = int(label[6:8])
+            hour[index] = int(label[9:11])
+            minute[index] = int(label[11:13])
+            second[index] = int(label[13:15])
+            micro[index] = int(label[15:21])
+        except ValueError:
+            ok[index] = False
+    ns = _civil_ns(year, month, day, hour, minute, second, micro)
+    return ns, ok
+
+
+def _collapse_points(ns, sums, counts):
+    """Sum points that share a timestamp. Last-seen order is kept for ties."""
+    order = np.argsort(ns, kind="mergesort")
+    ns = ns[order]
+    sums = sums[order]
+    counts = counts[order]
+    if len(ns) <= 1 or np.all(ns[1:] != ns[:-1]):
+        return ns, sums, counts
+    change = np.empty(len(ns), dtype=bool)
+    change[0] = True
+    change[1:] = ns[1:] != ns[:-1]
+    group = np.cumsum(change) - 1
+    return ns[change], np.bincount(group, weights=sums), np.bincount(group, weights=counts)
+
+
+def _assemble_raw(hour_points, start_local, covered_end):
+    """Wide raw frame without building a Series per timestamp."""
+    from dashboard.series_selection import pair_key
+
+    grouped = {}
+    order = []
+    for (room_id, parameter_id, _hour), points in hour_points.items():
+        if not isinstance(points, dict):
+            continue
+        key = pair_key(room_id, parameter_id)
+        bucket = grouped.get(key)
+        if bucket is None:
+            bucket = ([], [], [])
+            grouped[key] = bucket
+            order.append(key)
+        labels, sums, counts = bucket
+        for label, stored in points.items():
+            if not stored or len(stored) < 2 or not stored[1]:
                 continue
-            series[pd.Timestamp(stamp)] = total / count
-            sums[key] = sums.get(key, 0.0) + float(total)
-            counts[key] = counts.get(key, 0) + int(count)
-        if series:
-            columns[key] = pd.Series(series)
-    if not columns:
+            labels.append(label)
+            sums.append(float(stored[0]))
+            counts.append(float(stored[1]))
+    if not order:
         return pd.DataFrame(), {}
-    frame = pd.DataFrame(columns).sort_index()
-    frame.index = pd.DatetimeIndex(frame.index)
-    frame.index.name = "timestamp"
-    means = {key: sums[key] / counts[key] for key in sums if counts.get(key)}
-    return frame, means
+    start_ns = pd.Timestamp(start_local).value
+    end_ns = pd.Timestamp(covered_end).value
+    pieces = []
+    means = {}
+    for key in order:
+        labels, sums, counts = grouped[key]
+        if not labels:
+            continue
+        ns, ok = _raw_label_ns(labels)
+        sums = np.asarray(sums, dtype=np.float64)
+        counts = np.asarray(counts, dtype=np.float64)
+        ok &= (ns >= start_ns) & (ns <= end_ns)
+        if not np.any(ok):
+            continue
+        if not np.all(ok):
+            ns, sums, counts = ns[ok], sums[ok], counts[ok]
+        ns, sums, counts = _collapse_points(ns, sums, counts)
+        total = counts.sum()
+        if total:
+            means[key] = float(sums.sum() / total)
+        pieces.append((key, ns, sums / counts))
+    if not pieces:
+        return pd.DataFrame(), means
+    all_ns = np.unique(np.concatenate([ns for _key, ns, _values in pieces]))
+    index = pd.DatetimeIndex(all_ns, name="timestamp")
+    data = {}
+    keys = []
+    width = all_ns.shape[0]
+    for key, ns, values in pieces:
+        column = np.full(width, np.nan)
+        column[np.searchsorted(all_ns, ns)] = values
+        data[key] = column
+        keys.append(key)
+    return pd.DataFrame(data, index=index, columns=keys), means
 
 
 def _load_raw_pairs(pairs, start_local, end_local, fetch, cache_backend, now=None):
     """All recorded points, read and stored as hour packs and day sections."""
-    from dashboard.series_selection import pair_key
-
     clock = ChartSpan("bins")
     clock.note_pairs(pairs)
     clock.meta["pairs"] = len(pairs)
@@ -994,26 +1083,7 @@ def _load_raw_pairs(pairs, start_local, end_local, fetch, cache_backend, now=Non
                         continue
 
     with clock.time("frame"):
-        grouped = {}
-        for (room_id, parameter_id, _hour), points in hour_points.items():
-            key = pair_key(room_id, parameter_id)
-            bucket = grouped.setdefault(key, {})
-            for label, stored in points.items():
-                if not stored or len(stored) < 2:
-                    continue
-                try:
-                    stamp = _parse_raw_label(label)
-                except (TypeError, ValueError):
-                    continue
-                if stamp < start_local or stamp > covered_end:
-                    continue
-                slot = bucket.get(stamp)
-                if slot is None:
-                    bucket[stamp] = [float(stored[0]), int(stored[1])]
-                else:
-                    slot[0] += float(stored[0])
-                    slot[1] += int(stored[1])
-        frame, means = _raw_frame(grouped)
+        frame, means = _assemble_raw(hour_points, start_local, covered_end)
     clock.meta["bins"] = 0 if frame.empty else len(frame)
     clock.meta["cols"] = 0 if frame.empty else int(frame.shape[1])
     clock.emit()
