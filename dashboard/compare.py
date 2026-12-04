@@ -788,7 +788,7 @@ def compare_view(request):
                 keyed = pd.DataFrame()
             elif not keyed.empty:
                 keyed = keyed.dropna(axis=1, how="all")
-            display = pd.DataFrame(index=keyed.index)
+            display = pd.DataFrame()
             used_labels = set()
             for room_id, param_id in series_pairs:
                 key = pair_key(room_id, param_id)
@@ -826,8 +826,12 @@ def compare_view(request):
                 if label in used_labels:
                     label = f"{label} (calculated)"
                 used_labels.add(label)
-                display = display.reindex(display.index.union(series.dropna().index))
-                display[label] = series.reindex(display.index)
+                values = series.dropna()
+                if display.empty:
+                    display = pd.DataFrame({label: values})
+                    display.index.name = "timestamp"
+                else:
+                    display = display.join(values.rename(label), how="outer")
                 units_by_label[label] = parameter_by_id[param_id].unit or ""
                 from dashboard.chart_colors import pick_series_color
 

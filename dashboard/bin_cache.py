@@ -801,8 +801,8 @@ def _civil_ns(year, month, day, hour, minute, second, microsecond):
     return (((days * 24 + hour) * 60 + minute) * 60 + second) * 1_000_000_000 + microsecond * 1000
 
 
-def _raw_label_ns(labels):
-    """``YYYYMMDDTHHMMSSFFFFFF`` labels as nanoseconds. Invalid labels are NaN-skipped."""
+def _raw_label_ns_slow(labels):
+    """Fallback when a label is not the fixed 21-character form."""
     length = len(labels)
     year = np.empty(length, dtype=np.int64)
     month = np.empty(length, dtype=np.int64)
@@ -826,7 +826,39 @@ def _raw_label_ns(labels):
             micro[index] = int(label[15:21])
         except ValueError:
             ok[index] = False
-    ns = _civil_ns(year, month, day, hour, minute, second, micro)
+    return _civil_ns(year, month, day, hour, minute, second, micro), ok
+
+
+def _raw_label_ns(labels):
+    """``YYYYMMDDTHHMMSSFFFFFF`` labels as nanoseconds. Invalid labels are marked off."""
+    if not labels:
+        return np.empty(0, dtype=np.int64), np.empty(0, dtype=bool)
+    width = 21
+    try:
+        raw = np.frombuffer("".join(labels).encode("ascii"), dtype=np.uint8)
+    except UnicodeEncodeError:
+        return _raw_label_ns_slow(labels)
+    if raw.size != len(labels) * width:
+        return _raw_label_ns_slow(labels)
+    chars = raw.reshape(-1, width)
+    digits = np.ones(width, dtype=bool)
+    digits[8] = False
+    ok = (chars[:, 8] == ord("T")) & np.all(
+        (chars[:, digits] >= 48) & (chars[:, digits] <= 57),
+        axis=1,
+    )
+    values = chars.astype(np.int16) - 48
+
+    def take(start, end):
+        acc = np.zeros(len(chars), dtype=np.int64)
+        for offset in range(start, end):
+            acc = acc * 10 + values[:, offset]
+        return acc
+
+    ns = _civil_ns(
+        take(0, 4), take(4, 6), take(6, 8),
+        take(9, 11), take(11, 13), take(13, 15), take(15, 21),
+    )
     return ns, ok
 
 
@@ -1344,6 +1376,20 @@ def load_resampled_pairs(
         clock.meta["rows"] = 0
         clock.emit()
         return pd.DataFrame(), raw_means
+    # Raw points are already one row per timestamp. Melting them into long
+    # form and pivoting back does not change the values when spikes are off.
+    try:
+        spike = float(spike_factor or 0)
+    except (TypeError, ValueError):
+        spike = 0.0
+    from dashboard.views import parse_spike_ceiling, resample_measurements
+
+    ceiling = parse_spike_ceiling(spike_ceiling)
+    if int(clock.meta["interval"]) <= 0 and spike <= 0 and ceiling <= 0:
+        clock.meta["rows"] = int(binned.notna().sum().sum())
+        clock.meta["out"] = len(binned)
+        clock.emit()
+        return binned, raw_means
     with clock.time("melt"):
         long = binned.reset_index()
         index_name = long.columns[0]
@@ -1351,8 +1397,6 @@ def load_resampled_pairs(
         long = long.dropna(subset=["value"])
         long = long.rename(columns={index_name: "timestamp"})
     clock.meta["rows"] = len(long)
-    from dashboard.views import resample_measurements
-
     with clock.time("resample"):
         resampled = resample_measurements(
             long,
