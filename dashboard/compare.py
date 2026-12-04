@@ -225,6 +225,13 @@ def _fmt_hover_raw(value) -> str:
     return f"{number:.3f}"
 
 
+def _numeric_values(values):
+    """Float array. Missing values stay NaN so Plotly breaks the line there."""
+    if hasattr(values, "to_numpy"):
+        return np.asarray(values.to_numpy(dtype=float, na_value=np.nan), dtype=float)
+    return np.asarray(values, dtype=float)
+
+
 def build_compare_figure(
     plotted,
     raw=None,
@@ -271,28 +278,32 @@ def build_compare_figure(
         series_y = plotted[col]
         if individual_timeline:
             series_y = series_y.dropna()
+            if series_y.empty:
+                continue
             if hasattr(raw_col, "reindex"):
                 raw_col = raw_col.reindex(series_y.index)
-            x_values = list(series_y.index)
+            x_values = series_y.index.to_numpy()
         else:
-            x_values = list(plotted.index)
+            x_values = plotted.index.to_numpy()
+        y_values = _numeric_values(series_y)
+        raw_values = _numeric_values(raw_col)
         unit = units_by_label.get(label, "") or ""
         color = resolved_colors[index] or SERIES_COLORS[index % len(SERIES_COLORS)]
-        custom = [[_fmt_hover_raw(value), unit] for value in raw_col]
+        safe_unit = unit.replace("%", "%%")
         fig.add_trace(
             go.Scattergl(
                 x=x_values,
-                y=[_as_float(value) for value in series_y],
+                y=y_values,
                 name=label,
                 mode="lines",
                 line=dict(width=2.4, color=color, dash="dash" if label in dashed else "solid"),
                 yaxis=axis_by_label.get(label, "y"),
-                customdata=custom,
+                customdata=raw_values,
                 hovertemplate=(
                     "%{fullData.name}<br>"
                     "%{x|%d %b %Y %H:%M}<br>"
                     "Plotted: %{y:.3f}<br>"
-                    "Raw: %{customdata[0]} %{customdata[1]}<extra></extra>"
+                    f"Raw: %{{customdata:.3f}} {safe_unit}<extra></extra>"
                 ),
             )
         )
@@ -999,9 +1010,7 @@ def compare_view(request):
                 pad=dict(t=8, l=4, b=0),
             ),
         )
-        fig_html = fig.to_html(
-            full_html=False, include_plotlyjs="cdn", div_id="compare-plot"
-        )
+        fig_html = None
         compare_figure = fig
         clock.add("figure", started)
 
@@ -1015,13 +1024,12 @@ def compare_view(request):
         )
 
     if response_format == "json":
-        from django.http import JsonResponse
+        from django.core.serializers.json import DjangoJSONEncoder
+        from django.http import HttpResponse
+        import plotly.io as pio
 
         started = time.perf_counter()
-        figure = {"data": [], "layout": {}}
-        if compare_figure is not None:
-            figure = json.loads(compare_figure.to_json())
-        figure["meta"] = {
+        meta = {
             "error": compute_error,
             "notice": unit_notice,
             "series_count": series_count,
@@ -1033,10 +1041,19 @@ def compare_view(request):
             "event_count": event_count,
             "stats": stats_rows,
         }
+        if compare_figure is None:
+            payload = json.dumps({"data": [], "layout": {}, "meta": meta}, cls=DjangoJSONEncoder)
+        else:
+            body = pio.to_json(compare_figure, validate=False, engine="json").rstrip()
+            meta_json = json.dumps(meta, cls=DjangoJSONEncoder)
+            if not body.endswith("}"):
+                body = json.dumps(json.loads(body))
+            payload = body[:-1] + ',"meta":' + meta_json + "}"
         clock.add("json", started)
         clock.meta["rows"] = sample_count
+        clock.meta["bytes"] = len(payload)
         clock.emit()
-        return JsonResponse(figure)
+        return HttpResponse(payload, content_type="application/json")
 
     groups_payload = [
         {
