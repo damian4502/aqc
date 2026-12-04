@@ -346,27 +346,44 @@ def build_compare_figure(
         **layout_axes,
     )
 
+    shapes = []
+    annotations = []
     for event in (events or [])[:MAX_EVENTS]:
         ts = event.get("timestamp")
         if ts is None:
             continue
         color = event.get("color") or "#10b981"
         title_text = event.get("title") or "Event"
-        fig.add_vline(x=ts, line_width=2.0, line_dash="dashdot", line_color=color)
-        fig.add_annotation(
-            x=ts,
-            yref="paper",
-            y=1.06,
-            text=title_text,
-            showarrow=False,
-            xanchor="center",
-            yanchor="bottom",
-            font=dict(size=12, color=color),
-            bgcolor="rgba(15, 23, 42, 0.92)",
-            bordercolor=color,
-            borderwidth=1,
-            borderpad=4,
+        shapes.append(
+            dict(
+                type="line",
+                xref="x",
+                yref="paper",
+                x0=ts,
+                x1=ts,
+                y0=0,
+                y1=1,
+                line=dict(width=2.0, dash="dashdot", color=color),
+            )
         )
+        annotations.append(
+            dict(
+                x=ts,
+                yref="paper",
+                y=1.06,
+                text=title_text,
+                showarrow=False,
+                xanchor="center",
+                yanchor="bottom",
+                font=dict(size=12, color=color),
+                bgcolor="rgba(15, 23, 42, 0.92)",
+                bordercolor=color,
+                borderwidth=1,
+                borderpad=4,
+            )
+        )
+    if shapes:
+        fig.update_layout(shapes=shapes, annotations=annotations)
     return fig
 
 
