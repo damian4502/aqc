@@ -7,6 +7,8 @@ from datetime import datetime
 import pandas as pd
 
 from dashboard.bin_cache import (
+    OPEN_TTL,
+    RAW_HOUR_TTL,
     ChartSpan,
     _DictCache,
     day_section_key,
@@ -396,6 +398,11 @@ class RawSectionTests(unittest.TestCase):
         self.assertAlmostEqual(means[pair_key(1, 5)], 3.0)
         self.assertTrue(any(key.startswith("aqc:bins:v1:1:5:0:") for key in cache.data))
         self.assertFalse(any(key.startswith("aqc:day:v1:1:5:0:") for key in cache.data))
+        hour_timeouts = [
+            cache.timeouts[key] for key in cache.data if key.startswith("aqc:bins:v1:1:5:0:")
+        ]
+        self.assertTrue(hour_timeouts)
+        self.assertTrue(all(timeout == RAW_HOUR_TTL for timeout in hour_timeouts))
 
         calls.clear()
         cache.reads.clear()
@@ -479,6 +486,11 @@ class RawSectionTests(unittest.TestCase):
         )
         self.assertEqual(len(frame), 2)
         self.assertFalse(any("T1500" in key for key in cache.data))
+        hour_timeouts = {
+            key: cache.timeouts[key] for key in cache.data if ":0:" in key and key.startswith("aqc:bins:")
+        }
+        self.assertTrue(any(timeout == OPEN_TTL for timeout in hour_timeouts.values()))
+        self.assertTrue(any(timeout == RAW_HOUR_TTL for timeout in hour_timeouts.values()))
 
 
 class ChartTimingTests(unittest.TestCase):

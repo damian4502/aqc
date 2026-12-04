@@ -12,6 +12,8 @@ A bin clipped by the request, and the bin that contains "now", is not taken
 from that full-bin cache: it would include points outside the request or miss
 samples that just arrived. Closed packs live for 7 days. The pack that contains
 now expires in 30 seconds, and a Measurement write drops the packs it touches.
+Raw hour packs expire after 24 hours. By then a closed day section already
+holds them, so keeping the hours for a week only duplicates the same points.
 """
 
 from __future__ import annotations
@@ -28,6 +30,9 @@ _chart_log = logging.getLogger("aqc.chart")
 LOCAL_TZ = "Europe/Ljubljana"
 CLOSED_TTL = 7 * 24 * 60 * 60
 OPEN_TTL = 30
+# Interval 0 hours are folded into a day section. They do not need the
+# week-long pack lifetime once that day has closed.
+RAW_HOUR_TTL = 24 * 60 * 60
 KNOWN_INTERVALS = (1, 5, 15, 60, 1440)
 # More than one day of hour packs is read as day sections instead.
 DAY_SECTION_PACKS = 24
@@ -113,6 +118,7 @@ class _DictCache:
     def __init__(self):
         self.data = {}
         self.reads = []
+        self.timeouts = {}
 
     def get_many(self, keys):
         keys = list(keys)
@@ -121,6 +127,7 @@ class _DictCache:
 
     def set(self, key, value, timeout=None):
         self.data[key] = value
+        self.timeouts[key] = timeout
 
     def delete_many(self, keys):
         for key in keys:
@@ -1061,7 +1068,7 @@ def _load_raw_pairs(pairs, start_local, end_local, fetch, cache_backend, now=Non
             fresh = _split_raw_hours(rows)
             started = time.perf_counter()
             for hour in group["hours"]:
-                timeout = OPEN_TTL if hour + step > now_local else CLOSED_TTL
+                timeout = OPEN_TTL if hour + step > now_local else RAW_HOUR_TTL
                 for room_id, parameter_id in group_pairs:
                     points = fresh.get((room_id, parameter_id, pd.Timestamp(hour)), {})
                     try:
