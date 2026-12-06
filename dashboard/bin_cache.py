@@ -42,8 +42,9 @@ _GET_CHUNK = 200
 class ChartSpan:
     """Wall time of one chart stage, logged as a single line."""
 
-    def __init__(self, kind):
+    def __init__(self, kind, prefix="chart"):
         self.kind = kind
+        self.prefix = prefix
         self.started = time.perf_counter()
         self.parts = {}
         self.meta = {}
@@ -75,24 +76,27 @@ class ChartSpan:
             found.append(text)
         self.pair_list = tuple(found)
 
-    def emit(self):
-        if not self.parts:
+    def emit(self, *, always=False):
+        if not self.parts and not always:
             return
         total = (time.perf_counter() - self.started) * 1000
         parts = dict(self.parts)
-        other = total - sum(parts.values())
-        if other >= 1:
-            parts["other"] = other
-        slowest = max(parts, key=parts.get)
-        body = " ".join(f"{name}={ms:.1f}ms" for name, ms in parts.items())
+        timed = ""
+        if parts:
+            other = total - sum(parts.values())
+            if other >= 1:
+                parts["other"] = other
+            slowest = max(parts, key=parts.get)
+            body = " ".join(f"{name}={ms:.1f}ms" for name, ms in parts.items())
+            timed = f" slowest={slowest} {body}"
         meta = " ".join(f"{key}={value}" for key, value in self.meta.items())
         pair_text = f" for={','.join(self.pair_list)}" if self.pair_list else ""
         _chart_log.info(
-            "chart %s total=%.1fms slowest=%s %s | %s%s",
+            "%s %s total=%.1fms%s | %s%s",
+            self.prefix,
             self.kind,
             total,
-            slowest,
-            body,
+            timed,
             meta,
             pair_text,
         )
