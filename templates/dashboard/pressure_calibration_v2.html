@@ -566,8 +566,8 @@ async function setOffsetAndPublish(isAutoSave = false) {
             if (parts.length >= 3) identifier = parts[2];
         }
         const cmdTopic = `vila/sentjane/asgard/cmd/${identifier}`;
-        client.publish(cmdTopic, "reload offsets", { qos: 1 });
-        //client.publish("vila/sentjane/asgard/cmd/all", "reload offsets", { qos: 1 });
+        //client.publish(cmdTopic, "reload offsets", { qos: 1 });
+        client.publish("vila/sentjane/asgard/cmd/all", "reload offsets", { qos: 1 });
 
         // Save std. deviation of delta to history
         if (recentDeltas.length >= 8) {
