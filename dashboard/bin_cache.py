@@ -29,7 +29,7 @@ _chart_log = logging.getLogger("aqc.chart")
 
 LOCAL_TZ = "Europe/Ljubljana"
 CLOSED_TTL = 7 * 24 * 60 * 60
-OPEN_TTL = 30
+OPEN_TTL = 1
 # Interval 0 hours are folded into a day section. They do not need the
 # week-long pack lifetime once that day has closed.
 RAW_HOUR_TTL = 24 * 60 * 60
@@ -1071,14 +1071,14 @@ def _load_raw_pairs(pairs, start_local, end_local, fetch, cache_backend, now=Non
                 timeout = OPEN_TTL if hour + step > now_local else RAW_HOUR_TTL
                 for room_id, parameter_id in group_pairs:
                     points = fresh.get((room_id, parameter_id, pd.Timestamp(hour)), {})
-                    try:
-                        backend.set(
-                            pack_key(room_id, parameter_id, 0, hour),
-                            {"points": points},
-                            timeout,
-                        )
-                    except Exception:
-                        pass
+                    # try:
+                        # backend.set(
+                            # pack_key(room_id, parameter_id, 0, hour),
+                            # {"points": points},
+                            # timeout,
+                        # )
+                    # except Exception:
+                        # pass
                     hour_points[(int(room_id), int(parameter_id), pd.Timestamp(hour))] = points
             clock.add("store", started)
         clock.meta["rows"] = row_count
