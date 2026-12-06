@@ -3,6 +3,7 @@ import datetime
 from django.core.cache import cache
 from random import randrange
 from django.utils import timezone
+from dashboard.request_timing import tick
 
 class Parameter(models.Model):
     identifier = models.CharField(max_length=50, unique=True)
@@ -76,11 +77,12 @@ class Parameter(models.Model):
         return formula_is_room_bound(self.formula)
 
     def live_rooms(self):
-        from measurements.models import Measurement
+        with tick("Parameter.live_rooms"):    
+            from measurements.models import Measurement
 
-        rooms = cache.get_or_set("1liverooms_param_%s" % self.id, [x['sensor__room'] for x in Measurement.objects.filter(parameter=self).filter(timestamp__gte=timezone.now() - datetime.timedelta(hours=24)).values('sensor__room').annotate(dcount=models.Count('sensor__room'))], randrange(1000))
+            rooms = cache.get_or_set("1liverooms_param_%s" % self.id, [x['sensor__room'] for x in Measurement.objects.filter(parameter=self).filter(timestamp__gte=timezone.now() - datetime.timedelta(hours=24)).values('sensor__room').annotate(dcount=models.Count('sensor__room'))], randrange(1000))
 
-        return rooms
+            return rooms
 
     class Meta:
         ordering = ["-view_count", "order", "name"]

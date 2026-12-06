@@ -1,3 +1,4 @@
+from django.core.cache import cache
 from django.shortcuts import render
 import contextvars
 import plotly.express as px
@@ -242,53 +243,66 @@ def monitor(request):
     from dashboard.chart_colors import PALETTE, normalize_color
     from dashboard.series_selection import FormulaError, formula_ast_json, normalize_group_rows, parse_formula_text
     from sensors.models import MqttSubscription
+    from dashboard.request_timing import tick
 
-    parameters = list(Parameter.objects.all())
-    rooms = list(Room.objects.all().order_by("order", "name"))
-    catalog_rooms = [(room.id, room.name) for room in rooms]
-    catalog_parameters = [(param.id, param.name) for param in parameters]
-    catalog_groups = normalize_group_rows(
-        RoomGroup.objects.prefetch_related("rooms").order_by("name")
-    )
-    payload_parameters = []
-    for param in parameters:
-        ast = None
-        if (param.formula or "").strip():
-            try:
-                ast = formula_ast_json(parse_formula_text(
-                    param.formula, catalog_rooms, catalog_parameters, catalog_groups
-                ))
-            except FormulaError:
+    with tick("models"):
+        parameters = list(Parameter.objects.all())
+        rooms = list(Room.objects.all().order_by("order", "name"))
+
+    with tick("catalogs"):
+        catalog_rooms = [(room.id, room.name) for room in rooms]
+        catalog_parameters = [(param.id, param.name) for param in parameters]
+        catalog_groups = normalize_group_rows(
+            RoomGroup.objects.prefetch_related("rooms").order_by("name")
+        )
+
+    with tick("payload_parameters"):
+        payload_parameters =  cache.get('live_monitor_param_payload', [])
+        if payload_parameters == []:
+            for param in parameters:
                 ast = None
-        live_rooms = []
-        if not param.is_calculated:
-            live_rooms = [int(room_id) for room_id in (param.live_rooms() or []) if room_id]
-        payload_parameters.append({
-            "id": param.id,
-            "name": param.name,
-            "identifier": param.identifier,
-            "unit": param.unit or "",
-            "decimals": int(param.format_decimals or 0),
-            "color": normalize_color(param.color),
-            "formula": bool((param.formula or "").strip()),
-            "roomBound": bool(param.is_room_bound),
-            "global": bool(param.is_calculated and not param.is_room_bound),
-            "ast": ast,
-            "liveRooms": live_rooms,
-        })
-    payload_rooms = [
-        {"id": room.id, "name": room.name, "color": normalize_color(room.color)}
-        for room in rooms
-    ]
-    payload_topics = []
-    for topic in MqttSubscription.objects.select_related("sensor", "sensor__room"):
-        if topic.sensor_id is None or topic.sensor.room_id is None:
-            continue
-        payload_topics.append({
-            "topic": topic.topic,
-            "roomId": topic.sensor.room_id,
-            "sensorId": topic.sensor_id,
-        })
+                if (param.formula or "").strip():
+                    try:
+                        ast = formula_ast_json(parse_formula_text(
+                            param.formula, catalog_rooms, catalog_parameters, catalog_groups
+                        ))
+                    except FormulaError:
+                        ast = None
+                live_rooms = []
+                if not param.is_calculated:
+                    live_rooms = [int(room_id) for room_id in (param.live_rooms() or []) if room_id]
+                payload_parameters.append({
+                    "id": param.id,
+                    "name": param.name,
+                    "identifier": param.identifier,
+                    "unit": param.unit or "",
+                    "decimals": int(param.format_decimals or 0),
+                    "color": normalize_color(param.color),
+                    "formula": bool((param.formula or "").strip()),
+                    "roomBound": bool(param.is_room_bound),
+                    "global": bool(param.is_calculated and not param.is_room_bound),
+                    "ast": ast,
+                    "liveRooms": live_rooms,
+                })
+            
+            cache.set('live_monitor_param_payload', payload_parameters, 3600)
+
+    with tick("payload_rooms"):
+        payload_rooms = [
+            {"id": room.id, "name": room.name, "color": normalize_color(room.color)}
+            for room in rooms
+        ]
+
+    with tick("payload_topics"):
+        payload_topics = []
+        for topic in MqttSubscription.objects.select_related("sensor", "sensor__room"):
+            if topic.sensor_id is None or topic.sensor.room_id is None:
+                continue
+            payload_topics.append({
+                "topic": topic.topic,
+                "roomId": topic.sensor.room_id,
+                "sensorId": topic.sensor_id,
+            })
     pane = request.GET.get("pane")
     if pane not in ("chart", "table"):
         pane = ""
