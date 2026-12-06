@@ -1,3 +1,4 @@
+from dashboard.request_timing import tick
 from django.core.cache import cache
 from django.shortcuts import render
 import contextvars
@@ -243,7 +244,7 @@ def monitor(request):
     from dashboard.chart_colors import PALETTE, normalize_color
     from dashboard.series_selection import FormulaError, formula_ast_json, normalize_group_rows, parse_formula_text
     from sensors.models import MqttSubscription
-    from dashboard.request_timing import tick
+    
 
     with tick("models"):
         parameters = list(Parameter.objects.all())
@@ -1566,72 +1567,75 @@ def create_aqi_gauge(aqi_value):
     return fig.to_html(full_html=False, include_plotlyjs='cdn')
     
 def dashboard_overview(request):
-    rooms = Room.objects.all().order_by('order')
+    with tick('load_rooms'):
+        rooms = Room.objects.all().order_by('order')
     
-    room_data = []
-    from django.core.cache import cache
-    for room in rooms:
-        # Latest measurements (we still show all parameters in the table)
-        #latest = Measurement.objects.filter(sensor__room=room)\
-        #    .select_related('parameter', 'sensor')\
-        #    .order_by('parameter__order', '-timestamp')\
-        #    .distinct('parameter__order')[:8]
-        
-        tparams = Parameter.objects.all().order_by('order')
-        params = [{'name':x.name, 'id':x.id, 'unit':x.unit} for x in tparams if cache.get("last_value" + str(room.id) + "_" + str(x.id), 0)]
-        
-        """
-        # Mini graph - only AQI for the last 24 hours
-        mini_fig = None
-        aqi_measurements = Measurement.objects.filter(
-            sensor__room=room,
-            parameter__name__iexact="AQI",   # look for parameter named AQI (case-insensitive)
-            timestamp__gte=timezone.now() - timedelta(hours=24)
-        ).order_by('timestamp')
-        
-        if aqi_measurements.exists() and 1 == 2:
-            df = pd.DataFrame(list(aqi_measurements.values('timestamp', 'value')))
-            df['timestamp'] = pd.to_datetime(df['timestamp'])
-            
-            fig = px.line(df, x='timestamp', y='value', 
-                         title='', 
-                         height=140,
-                         line_shape='linear')
-            
-            fig.update_layout(
-                margin=dict(l=0, r=0, t=10, b=0),
-                showlegend=False,
-                xaxis=dict(showgrid=False, showticklabels=False, zeroline=False),
-                yaxis=dict(showgrid=True, gridcolor='rgba(148,163,184,0.2)', title=None),
-                plot_bgcolor='rgba(0,0,0,0)',
-                paper_bgcolor='rgba(0,0,0,0)',
-                font=dict(size=10, color='#94a3b8')
-            )
-            
-            # Add slight green/color coding for AQI
-            fig.update_traces(line=dict(color='#10b981', width=2.5))
-            
-            mini_fig = fig.to_html(full_html=False, include_plotlyjs='cdn')
+    with tick('room_data'):
+        room_data = cache.get('dashboard_room_data', [])
+        if not room_data:
+            for room in rooms:
+                # Latest measurements (we still show all parameters in the table)
+                #latest = Measurement.objects.filter(sensor__room=room)\
+                #    .select_related('parameter', 'sensor')\
+                #    .order_by('parameter__order', '-timestamp')\
+                #    .distinct('parameter__order')[:8]
+                
+                tparams = Parameter.objects.all().order_by('order')
+                params = [{'name':x.name, 'id':x.id, 'unit':x.unit} for x in tparams if cache.get("last_value" + str(room.id) + "_" + str(x.id), 0)]
+                
+                """
+                # Mini graph - only AQI for the last 24 hours
+                mini_fig = None
+                aqi_measurements = Measurement.objects.filter(
+                    sensor__room=room,
+                    parameter__name__iexact="AQI",   # look for parameter named AQI (case-insensitive)
+                    timestamp__gte=timezone.now() - timedelta(hours=24)
+                ).order_by('timestamp')
+                
+                if aqi_measurements.exists() and 1 == 2:
+                    df = pd.DataFrame(list(aqi_measurements.values('timestamp', 'value')))
+                    df['timestamp'] = pd.to_datetime(df['timestamp'])
+                    
+                    fig = px.line(df, x='timestamp', y='value', 
+                                 title='', 
+                                 height=140,
+                                 line_shape='linear')
+                    
+                    fig.update_layout(
+                        margin=dict(l=0, r=0, t=10, b=0),
+                        showlegend=False,
+                        xaxis=dict(showgrid=False, showticklabels=False, zeroline=False),
+                        yaxis=dict(showgrid=True, gridcolor='rgba(148,163,184,0.2)', title=None),
+                        plot_bgcolor='rgba(0,0,0,0)',
+                        paper_bgcolor='rgba(0,0,0,0)',
+                        font=dict(size=10, color='#94a3b8')
+                    )
+                    
+                    # Add slight green/color coding for AQI
+                    fig.update_traces(line=dict(color='#10b981', width=2.5))
+                    
+                    mini_fig = fig.to_html(full_html=False, include_plotlyjs='cdn')
 
-        # AQI Gauge for the card
-        aqi_gauge = None
-        latest_aqi = Measurement.objects.filter(
-            sensor__room=room,
-            parameter__name__iexact="AQI"
-        ).order_by('-timestamp').first()
-        
-        if latest_aqi:
-            aqi_gauge = create_aqi_gauge(latest_aqi.value)
-        """
-            
-        room_data.append({
-            'room': room,
-            'latest': params,
-            #'mini_fig': mini_fig,
-            #'aqi_gauge': aqi_gauge,
-            #'has_aqi': aqi_measurements.exists()
-        })
-    
+                # AQI Gauge for the card
+                aqi_gauge = None
+                latest_aqi = Measurement.objects.filter(
+                    sensor__room=room,
+                    parameter__name__iexact="AQI"
+                ).order_by('-timestamp').first()
+                
+                if latest_aqi:
+                    aqi_gauge = create_aqi_gauge(latest_aqi.value)
+                """
+                    
+                room_data.append({
+                    'room': room,
+                    'latest': params,
+                    #'mini_fig': mini_fig,
+                    #'aqi_gauge': aqi_gauge,
+                    #'has_aqi': aqi_measurements.exists()
+                })
+            cache.set('dashboard_room_data', room_data, 600)
+
     context = {'room_data': room_data}
     return render(request, 'dashboard/overview.html', context)
 
