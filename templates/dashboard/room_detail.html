@@ -125,6 +125,11 @@
         <!-- Actions -->
         <div class="flex gap-3">
             <!-- Quick range buttons -->
+            <button type="button"
+                    class="now-range-btn px-5 py-3 text-sm rounded-2xl transition-all bg-slate-800 hover:bg-slate-700 {% if chart_range_mode != 'live' %}hidden{% endif %}"
+                    title="Set From to the current time">
+                Now
+            </button>
             <a href="#"
 				data-hours="1"
                class="quick-date-btn px-5 py-3 text-sm rounded-2xl transition-all {% if active_quick == '1h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">
@@ -586,7 +591,7 @@ function getFilterKey() {
 }
 
 function clearQuickDateHighlight() {
-    document.querySelectorAll('.quick-date-btn, #apply-zoom-btn').forEach(b => {
+    document.querySelectorAll('.quick-date-btn, .now-range-btn, #apply-zoom-btn').forEach(b => {
         b.classList.remove('!bg-blue-600', 'bg-blue-600', 'text-white');
         if (!b.classList.contains('bg-slate-800')) b.classList.add('bg-slate-800');
     });
@@ -623,6 +628,9 @@ function paintRangeMode() {
     });
     const wrap = document.getElementById('end-date-wrap');
     if (wrap) wrap.classList.toggle('hidden', chartRangeMode === 'live');
+    document.querySelectorAll('.now-range-btn').forEach((btn) => {
+        btn.classList.toggle('hidden', chartRangeMode !== 'live');
+    });
 }
 
 function ensureLiveHorizon() {
@@ -809,6 +817,21 @@ document.querySelectorAll('.quick-date-btn').forEach(btn => {
         clearQuickDateHighlight();
         btn.classList.add('!bg-blue-600', 'text-white');
 
+        lastLoadGraphKey = '';
+        scheduleLoadGraph({ immediate: true, clearQuick: false, force: true });
+    });
+});
+
+document.querySelectorAll('.now-range-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (getRangeMode() !== 'live') return;
+        document.getElementById('start_date').value = formatForDateTimeLocal(new Date());
+        document.getElementById('end_date').value = formatForDateTimeLocal(liveEndDate());
+        paintRangeMode();
+        clearQuickDateHighlight();
+        btn.classList.add('!bg-blue-600', 'text-white');
+        btn.classList.remove('bg-slate-800');
         lastLoadGraphKey = '';
         scheduleLoadGraph({ immediate: true, clearQuick: false, force: true });
     });

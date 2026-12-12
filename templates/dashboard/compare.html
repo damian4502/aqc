@@ -300,6 +300,9 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-3 mt-5">
+                <button type="button"
+                        class="now-range-btn px-4 py-2.5 text-sm rounded-2xl transition-all bg-slate-800 hover:bg-slate-700 {% if chart_range_mode != 'live' %}hidden{% endif %}"
+                        title="Set From to the current time">Now</button>
                 <button type="button" data-hours="1"  class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '1h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">1h</button>
                 <button type="button" data-hours="8"  class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '8h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">8h</button>
                 <button type="button" data-days="1"   class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '24h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">24h</button>
@@ -1271,12 +1274,32 @@ function applyQuickRange(btn) {
     }
     endInput.value = toLocalInput(live ? liveEndDate() : now);
     paintRangeMode();
-    document.querySelectorAll('.quick-date-btn, #apply-zoom-btn').forEach((b) => {
+    document.querySelectorAll('.quick-date-btn, .now-range-btn, #apply-zoom-btn').forEach((b) => {
         b.classList.remove('bg-blue-600', 'text-white');
         if (!b.classList.contains('bg-slate-800')) b.classList.add('bg-slate-800');
     });
     btn.classList.add('bg-blue-600', 'text-white');
     btn.classList.remove('bg-slate-800');
+    scheduleCompareLoad({ immediate: true });
+}
+
+function applyNowRange() {
+    if (chartRangeMode !== 'live') return;
+    const startInput = document.getElementById('start_date');
+    const endInput = document.getElementById('end_date');
+    if (!startInput || !endInput) return;
+    clearPeriodFlags();
+    startInput.value = toLocalInput(new Date());
+    endInput.value = toLocalInput(liveEndDate());
+    paintRangeMode();
+    document.querySelectorAll('.quick-date-btn, .now-range-btn, #apply-zoom-btn').forEach((b) => {
+        b.classList.remove('bg-blue-600', 'text-white');
+        if (!b.classList.contains('bg-slate-800')) b.classList.add('bg-slate-800');
+    });
+    document.querySelectorAll('.now-range-btn').forEach((btn) => {
+        btn.classList.add('bg-blue-600', 'text-white');
+        btn.classList.remove('bg-slate-800');
+    });
     scheduleCompareLoad({ immediate: true });
 }
 
@@ -1388,6 +1411,9 @@ function paintRangeMode() {
     });
     const wrap = document.getElementById('end-date-wrap');
     if (wrap) wrap.classList.toggle('hidden', chartRangeMode === 'live');
+    document.querySelectorAll('.now-range-btn').forEach((btn) => {
+        btn.classList.toggle('hidden', chartRangeMode !== 'live');
+    });
     setHidden('range_mode', chartRangeMode);
 }
 
@@ -1883,6 +1909,12 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             applyQuickRange(btn);
+        });
+    });
+    document.querySelectorAll('.now-range-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            applyNowRange();
         });
     });
     ['start_date', 'end_date'].forEach(id => {
