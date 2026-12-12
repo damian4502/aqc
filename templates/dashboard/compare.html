@@ -1796,22 +1796,10 @@ async function loadCompareChart(options = {}) {
     }
 }
 
-async function exportCompareCsv() {
-    document.querySelectorAll('.series-chip').forEach(syncSeriesToken);
-    const params = new URLSearchParams(new FormData(document.getElementById('compare-form')));
+function exportCompareCsv() {
+    const params = compareQuery();
     params.set('format', 'csv');
-    const res = await fetch(window.location.pathname + '?' + params.toString());
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const type = res.headers.get('Content-Type') || '';
-    if (type.indexOf('text/csv') === -1 && type.indexOf('application/csv') === -1) return;
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    const match = (res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
-    link.download = match ? match[1] : 'compare.csv';
-    link.click();
-    URL.revokeObjectURL(url);
+    window.location.href = window.location.pathname + '?' + params.toString();
 }
 
 document.addEventListener('DOMContentLoaded', () => {

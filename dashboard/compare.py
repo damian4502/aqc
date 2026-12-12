@@ -189,6 +189,26 @@ def legend_row_count(labels, chars_per_row=64) -> int:
     return rows
 
 
+def compare_csv_response(frame, filename):
+    """CSV download. An empty frame still downloads, so the browser does not open the page."""
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    if frame is None or getattr(frame, "empty", True):
+        response.write("timestamp\n")
+        return response
+    export = frame.copy()
+    export.index.name = "timestamp"
+    export.to_csv(response, float_format="%.4f")
+    return response
+
+
+def compare_csv_filename(normalize, interval_minutes):
+    from dashboard.views import is_raw_interval
+
+    span = "all_points" if is_raw_interval(interval_minutes) else f"{int(interval_minutes)}min"
+    return f"compare_{normalize}_{span}.csv"
+
+
 def compare_chrome(labels) -> tuple[int, int]:
     """Top margin and figure height that keep the title above the legend."""
     rows = legend_row_count(labels)
@@ -943,14 +963,11 @@ def compare_view(request):
             row["average"] = sample_average_by_label.get(row["label"], row["mean"])
 
         if request.GET.get("format") == "csv":
-            response = HttpResponse(content_type="text/csv")
-            filename = f"compare_{normalize}_{'all_points' if is_raw_interval(interval_minutes) else str(interval_minutes) + 'min'}.csv"
-            response["Content-Disposition"] = f'attachment; filename="{filename}"'
-            export = resampled.copy()
-            export.index.name = "timestamp"
-            export.to_csv(response, float_format="%.4f")
             clock.emit()
-            return response
+            return compare_csv_response(
+                resampled,
+                compare_csv_filename(normalize, interval_minutes),
+            )
 
         events_payload = []
         event_qs = chart_event_queryset(
@@ -1034,6 +1051,13 @@ def compare_view(request):
         fig_html = None
         compare_figure = fig
         clock.add("figure", started)
+
+    if response_format == "csv":
+        clock.emit()
+        return compare_csv_response(
+            resampled,
+            compare_csv_filename(normalize, interval_minutes),
+        )
 
     period_label = "all data" if all_data else None
     if load_chart_range_mode(request) == "live" and start_date and not all_data:

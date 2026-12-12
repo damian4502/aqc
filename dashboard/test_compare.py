@@ -8,6 +8,7 @@ from dashboard.compare import (
     _as_float,
     _fmt_hover_raw,
     build_compare_figure,
+    compare_csv_response,
     compare_view,
     downsample_frame,
     normalize_frame,
@@ -151,7 +152,16 @@ class FigureTests(SimpleTestCase):
             index=idx,
         )
 
-    def test_empty_figure(self):
+    def test_csv_response_downloads_rows_and_empty_frames(self):
+        frame = self._frame()
+        response = compare_csv_response(frame, "compare_off_15min.csv")
+        body = response.content.decode()
+        self.assertIn("text/csv", response["Content-Type"])
+        self.assertIn('filename="compare_off_15min.csv"', response["Content-Disposition"])
+        self.assertTrue(body.startswith("timestamp,Kitchen · CO2,Kitchen · Temp\n"))
+        self.assertIn("400.0000", body)
+        empty = compare_csv_response(pd.DataFrame(), "compare_off_15min.csv")
+        self.assertEqual(empty.content.decode(), "timestamp\n")
         fig = build_compare_figure(pd.DataFrame())
         self.assertEqual(len(fig.data), 0)
 
