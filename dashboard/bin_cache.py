@@ -21,6 +21,8 @@ from __future__ import annotations
 import logging
 import math
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -779,9 +781,28 @@ def _raw_hours(start_local, end_local):
     return hours
 
 
+def _wall_naive(timestamp, local_tz):
+    """Local wall time as a datetime, without building a Timestamp per row."""
+    if timestamp is None:
+        return None
+    tzinfo = getattr(timestamp, "tzinfo", None)
+    if isinstance(timestamp, datetime):
+        if tzinfo is None:
+            return timestamp
+        if isinstance(timestamp, pd.Timestamp):
+            return timestamp.tz_convert(LOCAL_TZ).tz_localize(None).to_pydatetime()
+        return timestamp.astimezone(local_tz).replace(tzinfo=None)
+    stamp = to_local_naive(timestamp)
+    if pd.isna(stamp):
+        return None
+    return stamp.to_pydatetime()
+
+
 def _split_raw_hours(rows):
     """``(room, parameter, hour)`` to ``{label: [sum, count]}``."""
     packs = {}
+    hour_keys = {}
+    local_tz = ZoneInfo(LOCAL_TZ)
     for timestamp, value, room_id, parameter_id in rows:
         try:
             number = float(value)
@@ -789,12 +810,29 @@ def _split_raw_hours(rows):
             continue
         if not math.isfinite(number):
             continue
-        stamp = to_local_naive(timestamp)
-        hour = stamp.floor("h")
-        points = packs.setdefault((int(room_id), int(parameter_id), hour), {})
-        slot = points.get(_raw_label(stamp))
+        wall = _wall_naive(timestamp, local_tz)
+        if wall is None:
+            continue
+        label = (
+            f"{wall.year:04d}{wall.month:02d}{wall.day:02d}"
+            f"T{wall.hour:02d}{wall.minute:02d}{wall.second:02d}{wall.microsecond:06d}"
+        )
+        hour_id = (wall.year, wall.month, wall.day, wall.hour)
+        hour = hour_keys.get(hour_id)
+        if hour is None:
+            hour = pd.Timestamp(hour_id[0], hour_id[1], hour_id[2], hour_id[3])
+            hour_keys[hour_id] = hour
+        try:
+            key = (int(room_id), int(parameter_id), hour)
+        except (TypeError, ValueError):
+            continue
+        points = packs.get(key)
+        if points is None:
+            packs[key] = {label: [number, 1]}
+            continue
+        slot = points.get(label)
         if slot is None:
-            points[_raw_label(stamp)] = [number, 1]
+            points[label] = [number, 1]
         else:
             slot[0] += number
             slot[1] += 1
@@ -1069,7 +1107,9 @@ def _load_raw_pairs(pairs, start_local, end_local, fetch, cache_backend, now=Non
             )
             clock.add("db_fetch", started)
             row_count += len(rows)
+            started = time.perf_counter()
             fresh = _split_raw_hours(rows)
+            clock.add("split", started)
             started = time.perf_counter()
             for hour in group["hours"]:
                 timeout = OPEN_TTL if hour + step > now_local else RAW_HOUR_TTL
