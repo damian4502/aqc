@@ -77,6 +77,56 @@ class RequestTimingTests(unittest.TestCase):
         self.assertIn("slowest=plan", line)
         self.assertIn("pairs=1", line)
 
+    def test_sql_counter_records_each_call(self):
+        from dashboard.request_timing import _SqlCounter, _note_sql
+
+        counter = _SqlCounter()
+
+        def execute(sql, params, many, context):
+            time.sleep(0.002)
+            return "ok"
+
+        self.assertEqual(counter(execute, "SELECT 1", None, False, None), "ok")
+        span = ChartSpan("compare", prefix="request")
+        _note_sql(span, counter)
+        self.assertEqual(span.meta["sql"], 1)
+        self.assertGreater(float(span.meta["sql_ms"]), 1.0)
+        self.assertGreater(float(span.meta["slow_sql"]), 1.0)
+
+        failed = _SqlCounter()
+
+        def boom(sql, params, many, context):
+            raise RuntimeError("sql")
+
+        with self.assertRaises(RuntimeError):
+            failed(boom, "SELECT 1", None, False, None)
+        self.assertEqual(failed.count, 1)
+
+    def test_request_log_counts_database_calls(self):
+        from django.conf import settings
+        from django.db import connection
+
+        engine = settings.DATABASES.get("default", {}).get("ENGINE", "")
+        if "sqlite" not in engine:
+            self.skipTest("sqlite only")
+        request = SimpleNamespace(
+            path="/compare/",
+            method="GET",
+            resolver_match=SimpleNamespace(url_name="compare", view_name="compare"),
+        )
+
+        def view(req):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+            return SimpleNamespace(status_code=200)
+
+        with self.assertLogs("aqc.chart", level="INFO") as caught:
+            RequestTimingMiddleware(view)(request)
+        line = "\n".join(caught.output)
+        self.assertIn("sql=1", line)
+        self.assertIn("sql_ms=", line)
+        self.assertIn("slow_sql=", line)
+
 
 if __name__ == "__main__":
     unittest.main()
