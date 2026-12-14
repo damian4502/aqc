@@ -492,6 +492,36 @@ class RawSectionTests(unittest.TestCase):
         self.assertTrue(any(timeout == OPEN_TTL for timeout in hour_timeouts.values()))
         self.assertTrue(any(timeout == RAW_HOUR_TTL for timeout in hour_timeouts.values()))
 
+    def test_raw_hour_without_rows_stays_cached(self):
+        rows = [
+            (pd.Timestamp("2026-01-01 13:10"), 1.0, 1, 5),
+            (pd.Timestamp("2026-01-02 13:10"), 2.0, 1, 5),
+        ]
+        calls = []
+        cache = _DictCache()
+        fetch = _fetch_factory(rows, calls)
+        now = datetime(2026, 1, 5)
+        start = datetime(2026, 1, 1, 13, 0)
+        end = datetime(2026, 1, 2, 14, 0)
+        cold, _means = load_binned_pairs(
+            [(1, 5), (2, 5)], start, end, 0, now=now, fetch_rows=fetch, cache_backend=cache
+        )
+        self.assertEqual(list(cold[pair_key(1, 5)]), [1.0, 2.0])
+        self.assertNotIn(pair_key(2, 5), cold.columns)
+        empty_hours = [
+            payload for key, payload in cache.data.items()
+            if key.startswith("aqc:bins:v1:2:5:0:")
+        ]
+        self.assertTrue(empty_hours)
+        self.assertTrue(all(payload.get("points") == {} for payload in empty_hours))
+
+        calls.clear()
+        warm, _means = load_binned_pairs(
+            [(1, 5), (2, 5)], start, end, 0, now=now, fetch_rows=fetch, cache_backend=cache
+        )
+        pd.testing.assert_frame_equal(cold, warm)
+        self.assertEqual(calls, [])
+
 
 class ChartTimingTests(unittest.TestCase):
     def test_bins_log_names_the_slow_stages(self):

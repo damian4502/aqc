@@ -1115,14 +1115,16 @@ def _load_raw_pairs(pairs, start_local, end_local, fetch, cache_backend, now=Non
                 timeout = OPEN_TTL if hour + step > now_local else RAW_HOUR_TTL
                 for room_id, parameter_id in group_pairs:
                     points = fresh.get((room_id, parameter_id, pd.Timestamp(hour)), {})
-                    # try:
-                        # backend.set(
-                            # pack_key(room_id, parameter_id, 0, hour),
-                            # {"points": points},
-                            # timeout,
-                        # )
-                    # except Exception:
-                        # pass
+                    # An hour with no rows is still a section. Leave it out and
+                    # the next request treats it as missing and reads it again.
+                    try:
+                        backend.set(
+                            pack_key(room_id, parameter_id, 0, hour),
+                            {"points": points},
+                            timeout,
+                        )
+                    except Exception:
+                        pass
                     hour_points[(int(room_id), int(parameter_id), pd.Timestamp(hour))] = points
             clock.add("store", started)
         clock.meta["rows"] = row_count
