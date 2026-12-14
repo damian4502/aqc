@@ -1447,6 +1447,50 @@ def distinct_measurement_pairs(start=None, end=None, room_id=None, parameter_id=
     )
 
 
+def present_measurement_pairs(pairs, start=None, end=None, all_data=False):
+    """Which of ``pairs`` have at least one sample in the window.
+
+    Each check is ``EXISTS`` on ``(sensor, parameter, timestamp)``, so an empty
+    pair is an index lookup. A DISTINCT over the whole window would read every
+    sample in the house just to answer the same yes or no.
+    """
+    wanted = []
+    seen = set()
+    for room_id, parameter_id in pairs or []:
+        if room_id is None or parameter_id is None:
+            continue
+        key = (int(room_id), int(parameter_id))
+        if key in seen:
+            continue
+        seen.add(key)
+        wanted.append(key)
+    if not wanted:
+        return []
+
+    from measurements.models import Measurement
+    from sensors.models import Sensor
+
+    room_ids = {room_id for room_id, _parameter_id in wanted}
+    sensor_ids_by_room = {}
+    for sensor_id, room_id in Sensor.objects.filter(room_id__in=room_ids).values_list("id", "room_id"):
+        sensor_ids_by_room.setdefault(int(room_id), []).append(int(sensor_id))
+
+    found = []
+    for room_id, parameter_id in wanted:
+        sensor_ids = sensor_ids_by_room.get(room_id)
+        if not sensor_ids:
+            continue
+        query = Measurement.objects.filter(sensor_id__in=sensor_ids, parameter_id=parameter_id)
+        if not all_data:
+            if start is not None:
+                query = query.filter(timestamp__gte=start)
+            if end is not None:
+                query = query.filter(timestamp__lte=end)
+        if query.order_by().exists():
+            found.append((room_id, parameter_id))
+    return found
+
+
 def label_frame(resampled, pairs, label_for):
     """Rename pair-key columns with ``label_for(room_id, parameter_id)``."""
     from dashboard.series_selection import pair_key

@@ -631,18 +631,20 @@ def compare_view(request):
     series_pairs = [pair for pair in series_pairs if pair not in disabled_explicit]
     requested_pairs = list(series_pairs)
     room_bound_ids = {param.id for param in parameters if param.is_room_bound}
-    if series_pairs:
-        from dashboard.bin_cache import distinct_measurement_pairs
+    # The HTML page only draws the form. The chart request checks which of
+    # the selected pairs actually have samples, one index lookup each.
+    page_format = (request.GET.get("format") or "").strip().lower()
+    if series_pairs and page_format in ("json", "csv"):
+        from dashboard.bin_cache import present_measurement_pairs
+        from dashboard.request_timing import tick
 
-        present = {
-            (int(room_id), int(parameter_id))
-            for room_id, parameter_id in distinct_measurement_pairs(
+        with tick("present"):
+            present = set(present_measurement_pairs(
+                series_pairs,
                 None if all_data else start_date,
                 None if all_data else end_date,
                 all_data=all_data,
-            )
-            if room_id is not None and parameter_id is not None
-        }
+            ))
         series_pairs = [
             pair for pair in series_pairs
             if pair[1] in room_bound_ids or pair in present
@@ -1163,4 +1165,7 @@ def compare_view(request):
         ),
     }
     clock.emit()
-    return render(request, "dashboard/compare.html", context)
+    from dashboard.request_timing import tick
+
+    with tick("render"):
+        return render(request, "dashboard/compare.html", context)
