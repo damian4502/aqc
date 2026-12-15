@@ -8,15 +8,21 @@ The line is only the request total until a view marks a part:
         ...
 
 Each line also carries the SQL calls made during the request: ``sql`` is the
-count, ``sql_ms`` their total time, and ``slow_sql`` the slowest one.
+count, ``sql_ms`` their total time, and ``slow_sql`` the slowest one. The
+slowest statement is printed on the next line. Set ``REQUEST_LOG_ALL_SQL``
+to also print every statement.
 """
 
+import logging
 import time
 from contextvars import ContextVar
 
 from dashboard.bin_cache import ChartSpan
 
 _current = ContextVar("aqc_request_span", default=None)
+_log = logging.getLogger("aqc.chart")
+_SQL_LIMIT = 2000
+_PARAMS_LIMIT = 240
 
 
 class _NullTick:
@@ -39,13 +45,36 @@ def current_span():
     return _current.get()
 
 
+def _log_all_sql():
+    try:
+        from django.conf import settings
+        return bool(getattr(settings, "REQUEST_LOG_ALL_SQL", False))
+    except Exception:
+        return False
+
+
+def _sql_text(sql, params):
+    text = " ".join(str(sql).split())
+    if params not in (None, [], ()):
+        rendered = " ".join(repr(params).split())
+        if len(rendered) > _PARAMS_LIMIT:
+            rendered = rendered[: _PARAMS_LIMIT - 3] + "..."
+        text = f"{text} | {rendered}"
+    if len(text) > _SQL_LIMIT:
+        text = text[: _SQL_LIMIT - 3] + "..."
+    return text
+
+
 class _SqlCounter:
     """Count and time cursor executions. One wrapper is shared by every database."""
 
-    def __init__(self):
+    def __init__(self, keep_all=False):
+        self.keep_all = keep_all
         self.count = 0
         self.seconds = 0.0
         self.slowest = 0.0
+        self.slowest_sql = ""
+        self.calls = []
 
     def __call__(self, execute, sql, params, many, context):
         started = time.perf_counter()
@@ -53,10 +82,14 @@ class _SqlCounter:
             return execute(sql, params, many, context)
         finally:
             elapsed = time.perf_counter() - started
+            text = _sql_text(sql, params)
             self.count += 1
             self.seconds += elapsed
-            if elapsed > self.slowest:
+            if elapsed > self.slowest or not self.slowest_sql:
                 self.slowest = elapsed
+                self.slowest_sql = text
+            if self.keep_all:
+                self.calls.append((elapsed, text))
 
 
 def _attach_sql():
@@ -66,7 +99,7 @@ def _attach_sql():
         aliases = list(connections)
     except Exception:
         return None, []
-    counter = _SqlCounter()
+    counter = _SqlCounter(keep_all=_log_all_sql())
     entered = []
     for alias in aliases:
         try:
@@ -95,6 +128,20 @@ def _note_sql(span, counter):
         span.meta["slow_sql"] = f"{counter.slowest * 1000:.1f}"
 
 
+def _emit_sql(span, counter):
+    if counter is None or not counter.count or not counter.slowest_sql:
+        return
+    for elapsed, text in counter.calls:
+        _log.info("%s %s sql %.1fms %s", span.prefix, span.kind, elapsed * 1000, text)
+    _log.info(
+        "%s %s slow_sql %.1fms %s",
+        span.prefix,
+        span.kind,
+        counter.slowest * 1000,
+        counter.slowest_sql,
+    )
+
+
 class RequestTimingMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -121,4 +168,5 @@ class RequestTimingMiddleware:
                 span.kind = getattr(request, "path", "-") or "-"
             span.meta["status"] = status
             span.emit(always=True)
+            _emit_sql(span, counter)
             _current.reset(token)

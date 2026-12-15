@@ -192,6 +192,10 @@ CACHES = {
     }
 }
 
+# The slowest SQL statement is always printed on the request timing log.
+# Set this to print every statement from that request as well.
+REQUEST_LOG_ALL_SQL = False
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

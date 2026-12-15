@@ -86,12 +86,17 @@ class RequestTimingTests(unittest.TestCase):
             time.sleep(0.002)
             return "ok"
 
-        self.assertEqual(counter(execute, "SELECT 1", None, False, None), "ok")
+        def faster(sql, params, many, context):
+            return "ok"
+
+        self.assertEqual(counter(execute, "SELECT slow", None, False, None), "ok")
+        self.assertEqual(counter(faster, "  SELECT   fast  ", (1,), False, None), "ok")
         span = ChartSpan("compare", prefix="request")
         _note_sql(span, counter)
-        self.assertEqual(span.meta["sql"], 1)
+        self.assertEqual(span.meta["sql"], 2)
         self.assertGreater(float(span.meta["sql_ms"]), 1.0)
         self.assertGreater(float(span.meta["slow_sql"]), 1.0)
+        self.assertEqual(counter.slowest_sql, "SELECT slow")
 
         failed = _SqlCounter()
 
@@ -126,6 +131,40 @@ class RequestTimingTests(unittest.TestCase):
         self.assertIn("sql=1", line)
         self.assertIn("sql_ms=", line)
         self.assertIn("slow_sql=", line)
+        self.assertIn("slow_sql ", line)
+        self.assertIn("SELECT 1", line)
+
+    def test_request_log_can_print_every_sql_call(self):
+        from django.conf import settings
+        from django.db import connection
+
+        engine = settings.DATABASES.get("default", {}).get("ENGINE", "")
+        if "sqlite" not in engine:
+            self.skipTest("sqlite only")
+        request = SimpleNamespace(
+            path="/compare/",
+            method="GET",
+            resolver_match=SimpleNamespace(url_name="compare", view_name="compare"),
+        )
+
+        def view(req):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.execute("SELECT 2")
+            return SimpleNamespace(status_code=200)
+
+        previous = getattr(settings, "REQUEST_LOG_ALL_SQL", False)
+        settings.REQUEST_LOG_ALL_SQL = True
+        try:
+            with self.assertLogs("aqc.chart", level="INFO") as caught:
+                RequestTimingMiddleware(view)(request)
+        finally:
+            settings.REQUEST_LOG_ALL_SQL = previous
+        line = "\n".join(caught.output)
+        self.assertIn("sql ", line)
+        self.assertIn("SELECT 1", line)
+        self.assertIn("SELECT 2", line)
+        self.assertIn("slow_sql ", line)
 
 
 if __name__ == "__main__":
