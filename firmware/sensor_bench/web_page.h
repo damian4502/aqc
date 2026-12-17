@@ -95,6 +95,24 @@ footer { color:var(--muted); font-size:12px; margin-top:18px; }
   <pre id="refTxt">No reference marked.</pre>
 </section>
 
+<section class="card" id="cardLed">
+  <h2>LED matrix</h2>
+  <p class="note">Choose what the onboard 12×8 matrix shows. The choice is kept on the Uno.</p>
+  <form id="formLed">
+    <label class="chk"><input id="ledDelta" type="checkbox"> VOC delta only</label>
+    <p class="note">After Mark reference, the matrix shows only the live VOC raw change: one static number, updated on every sample. No label, no unit, no scrolling. Positive means this air is higher than the mark. A bar means there is no delta yet.</p>
+    <div id="ledFields">
+      <label class="chk"><input id="ledCo2" type="checkbox"> CO2</label>
+      <label class="chk"><input id="ledVoc" type="checkbox"> VOC raw</label>
+      <label class="chk"><input id="ledNox" type="checkbox"> NOx raw</label>
+      <label class="chk"><input id="ledPm" type="checkbox"> PM2.5</label>
+      <label class="chk"><input id="ledP" type="checkbox"> Pressure</label>
+      <label class="chk"><input id="ledTh" type="checkbox"> Temperature / humidity</label>
+    </div>
+    <button type="submit">Save LED</button>
+  </form>
+</section>
+
 <section class="card" id="cardScd" hidden>
   <h2>SCD41 <span id="scdBadge" class="badge"></span></h2>
   <div class="metrics">
@@ -370,6 +388,17 @@ function render(j){
     : 'I2C: no devices. Check wiring, then rescan.';
 
   const scd = j.scd, bmp = j.bmp, sht = j.sht, sgp = j.sgp, sps = j.sps, ref = j.ref || {};
+  if (j.led) sync('led', j.led.seq, () => {
+    const m = Number(j.led.mask) || 0;
+    $('ledCo2').checked = !!(m & 1);
+    $('ledVoc').checked = !!(m & 2);
+    $('ledNox').checked = !!(m & 4);
+    $('ledPm').checked = !!(m & 8);
+    $('ledP').checked = !!(m & 16);
+    $('ledTh').checked = !!(m & 32);
+    $('ledDelta').checked = !!j.led.delta;
+    ledDeltaUi();
+  });
   $('cardScd').hidden = !scd; $('cardBmp').hidden = !bmp; $('cardSht').hidden = !sht;
   $('cardSgp').hidden = !sgp; $('cardSps').hidden = !sps;
 
@@ -627,6 +656,24 @@ poll();
 $('rescan').onclick = () => api('/rescan');
 $('refMark').onclick = () => api('/ref/mark');
 $('refClear').onclick = () => api('/ref/clear');
+function ledDeltaUi(){
+  const on = $('ledDelta').checked;
+  ['ledCo2','ledVoc','ledNox','ledPm','ledP','ledTh'].forEach(id => { $(id).disabled = on; });
+}
+$('ledDelta').onchange = ledDeltaUi;
+$('formLed').onsubmit = (e) => {
+  e.preventDefault();
+  const q = new URLSearchParams({
+    co2: $('ledCo2').checked ? 1 : 0,
+    voc: $('ledVoc').checked ? 1 : 0,
+    nox: $('ledNox').checked ? 1 : 0,
+    pm: $('ledPm').checked ? 1 : 0,
+    p: $('ledP').checked ? 1 : 0,
+    th: $('ledTh').checked ? 1 : 0,
+    delta: $('ledDelta').checked ? 1 : 0
+  });
+  api('/led/save?' + q.toString());
+};
 $('formFrc').onsubmit = (e) => {
   e.preventDefault();
   if (!confirm('Forced recalibration overwrites the SCD41 CO2 calibration in its EEPROM. The sensor must have been in this air for at least 3 minutes. Continue?')) return;

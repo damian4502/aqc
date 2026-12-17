@@ -11,15 +11,19 @@ The sketch uses only the libraries that ship with the UNO R4 WiFi core (Wire, Wi
 3. Board: **Arduino UNO R4 WiFi**.
 4. Upload. No extra libraries.
 
-Compiled size on core 1.6.0 is about 137 KB of flash (52%) and 18 KB of SRAM (54%).
+Compiled size on core 1.6.0 is about 141 KB of flash (53%) and 18 KB of SRAM (54%).
 
 On the serial monitor at 115200 the board prints the access-point name, the page address, and the sensors it found.
 
 ## Onboard LED matrix
 
-The 12×8 matrix on the UNO R4 scrolls the current readings. It is a glanceable copy of the page, not a replacement. The library ships with the board core, so nothing extra is installed.
+The 12×8 matrix on the UNO R4 shows the current readings. It is a glanceable copy of the page, not a replacement. The library ships with the board core, so nothing extra is installed.
 
-Only a sensor that already has a sample is included. The line is rebuilt at the end of each pass:
+The page has an **LED matrix** card. Tick the fields that should scroll, and press **Save LED**. Unchecked fields are left out. The choice is stored on the Uno and survives a restart. With every field off, the matrix stays dark.
+
+**VOC delta only** replaces that scroll. After **Mark reference**, the matrix shows just the live VOC raw change: one static number, redrawn on every new sample, with no label, unit or scrolling. Positive means the air is higher than the marked reference. A horizontal bar means the SGP41 has no sample yet, is still in the 10 s conditioning, or no VOC reference is marked.
+
+The scrolling line, when that mode is off, is rebuilt at the end of each pass from the ticked fields:
 
 | Field | Meaning |
 |---|---|
@@ -29,7 +33,7 @@ Only a sensor that already has a sample is included. The line is rebuilt at the 
 | `P` | BMP581, hPa |
 | `23.4C 41%` | SHT45 when it is present, otherwise the SCD41, otherwise BMP581 temperature only |
 
-`WAIT` means a sensor is connected but has not reported yet. `NO SENSOR` means the bus scan found none. The scroll does not stop the sensors or the web page. Nothing about the matrix is stored.
+`WAIT` means a ticked sensor is connected but has not reported yet. `NO SENSOR` means none of the ticked sensors were found. The scroll does not stop the sensors or the web page.
 
 ## Wi-Fi
 

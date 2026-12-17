@@ -69,6 +69,18 @@ struct Persist {
   uint8_t reserved[4];
 };
 
+static const uint8_t LED_CO2 = 1u << 0;
+static const uint8_t LED_VOC = 1u << 1;
+static const uint8_t LED_NOX = 1u << 2;
+static const uint8_t LED_PM = 1u << 3;
+static const uint8_t LED_P = 1u << 4;
+static const uint8_t LED_TH = 1u << 5;
+static const uint8_t LED_ALL = 0x3F;
+static const uint8_t LED_CFG = 0xA5;
+static uint16_t ledSeq = 1;
+static bool ledForce = false;
+static char ledSnap[12];
+
 static Persist persist;
 
 struct ScdState {
@@ -376,6 +388,9 @@ static void persistDefaults() {
   persist.sgpComp = 1;
   persist.scdLowPower = 0;
   persist.spsSmooth = 1;
+  persist.reserved[0] = LED_ALL;
+  persist.reserved[1] = 0;
+  persist.reserved[2] = LED_CFG;
 }
 
 static void sanitizePersist() {
@@ -403,6 +418,14 @@ static void sanitizePersist() {
   persist.noxGate = (int16_t)clampi(persist.noxGate, 0, 3000);
   persist.noxStd = (int16_t)clampi(persist.noxStd, 10, 5000);
   persist.noxGain = (int16_t)clampi(persist.noxGain, 1, 1000);
+  if (persist.reserved[2] != LED_CFG) {
+    persist.reserved[0] = LED_ALL;
+    persist.reserved[1] = 0;
+    persist.reserved[2] = LED_CFG;
+    persist.reserved[3] = 0;
+  }
+  persist.reserved[0] &= LED_ALL;
+  persist.reserved[1] = persist.reserved[1] ? 1 : 0;
 }
 
 static void savePersist() {
@@ -1815,6 +1838,11 @@ static void buildLive() {
     }
     jEndObj();
   }
+  jKeyObj("led");
+  jInt("seq", ledSeq);
+  jInt("mask", persist.reserved[0] & LED_ALL);
+  jInt("delta", persist.reserved[1] ? 1 : 0);
+  jEndObj();
   jFinish();
 }
 
@@ -1950,6 +1978,32 @@ static void handlePath(WiFiClient &client, const char *path, const char *q) {
   if (strcmp(path, "/ref/clear") == 0) {
     memset(&refMark, 0, sizeof refMark);
     buildAction(true, "Reference cleared.");
+    sendJson(client);
+    return;
+  }
+  if (strcmp(path, "/led/save") == 0) {
+    long co2, voc, nox, pm, p, th, delta;
+    if (!qLong(q, "co2", &co2) || !qLong(q, "voc", &voc) || !qLong(q, "nox", &nox) ||
+        !qLong(q, "pm", &pm) || !qLong(q, "p", &p) || !qLong(q, "th", &th) || !qLong(q, "delta", &delta)) {
+      buildAction(false, "Missing LED settings.");
+      sendJson(client);
+      return;
+    }
+    uint8_t mask = 0;
+    if (co2) mask |= LED_CO2;
+    if (voc) mask |= LED_VOC;
+    if (nox) mask |= LED_NOX;
+    if (pm) mask |= LED_PM;
+    if (p) mask |= LED_P;
+    if (th) mask |= LED_TH;
+    persist.reserved[0] = mask;
+    persist.reserved[1] = delta ? 1 : 0;
+    persist.reserved[2] = LED_CFG;
+    savePersist();
+    bump(&ledSeq);
+    ledForce = true;
+    ledSnap[0] = 0;
+    buildAction(true, delta ? "LED shows the VOC delta only." : "LED fields stored on the Uno.");
     sendJson(client);
     return;
   }
@@ -2590,6 +2644,141 @@ static void ledDraw() {
   ledShow(grid);
 }
 
+// Bit 0 of each row is the left pixel.
+static const uint8_t LED5_ROWS[][7] = {
+  { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E },
+  { 0x04, 0x06, 0x04, 0x04, 0x04, 0x04, 0x0E },
+  { 0x0E, 0x11, 0x10, 0x04, 0x02, 0x01, 0x1F },
+  { 0x0F, 0x10, 0x10, 0x0E, 0x10, 0x10, 0x0F },
+  { 0x08, 0x0C, 0x0A, 0x09, 0x1F, 0x08, 0x08 },
+  { 0x1F, 0x01, 0x01, 0x0F, 0x10, 0x10, 0x0F },
+  { 0x0E, 0x01, 0x01, 0x0F, 0x11, 0x11, 0x0E },
+  { 0x1F, 0x10, 0x08, 0x04, 0x02, 0x02, 0x02 },
+  { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E },
+  { 0x0E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x0E },
+  { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 },
+};
+
+static const uint8_t LED2_ROWS[][5] = {
+  { 0x03, 0x01, 0x01, 0x01, 0x03 },
+  { 0x02, 0x03, 0x02, 0x02, 0x03 },
+  { 0x03, 0x02, 0x03, 0x01, 0x03 },
+  { 0x03, 0x02, 0x03, 0x02, 0x03 },
+  { 0x01, 0x01, 0x03, 0x02, 0x02 },
+  { 0x03, 0x01, 0x03, 0x02, 0x03 },
+  { 0x03, 0x01, 0x03, 0x03, 0x03 },
+  { 0x03, 0x02, 0x02, 0x02, 0x02 },
+  { 0x03, 0x01, 0x03, 0x01, 0x03 },
+  { 0x03, 0x03, 0x03, 0x02, 0x03 },
+  { 0x00, 0x00, 0x03, 0x00, 0x00 },
+};
+
+static int ledFontIndex(char ch) {
+  if (ch >= '0' && ch <= '9') return ch - '0';
+  if (ch == '-') return 10;
+  return -1;
+}
+
+static void ledStamp(uint8_t grid[8][12], int x, int y, const uint8_t *rows, int nRows, int nCols) {
+  for (int r = 0; r < nRows; r++) {
+    int sy = y + r;
+    if (sy < 0 || sy >= 8) continue;
+    for (int c = 0; c < nCols; c++) {
+      int sx = x + c;
+      if (sx < 0 || sx >= 12) continue;
+      if (rows[r] & (1u << c)) grid[sy][sx] = 1;
+    }
+  }
+}
+
+static void ledPaint3(uint8_t grid[8][12], const char *s, int gap) {
+  int w = 0;
+  int n = 0;
+  for (const char *p = s; *p; p++) {
+    const LedGlyph *g = ledGlyph(*p);
+    if (!g) continue;
+    if (n) w += gap;
+    w += g->w;
+    n++;
+  }
+  int x = (12 - w) / 2;
+  if (x < 0) x = 0;
+  n = 0;
+  for (const char *p = s; *p; p++) {
+    const LedGlyph *g = ledGlyph(*p);
+    if (!g) continue;
+    if (n) x += gap;
+    const uint8_t cols[3] = { g->c0, g->c1, g->c2 };
+    for (uint8_t c = 0; c < g->w && c < 3; c++) {
+      int sx = x + c;
+      if (sx < 0 || sx >= 12) continue;
+      for (uint8_t r = 0; r < 5; r++) {
+        if (cols[c] & (1u << r)) grid[1 + r][sx] = 1;
+      }
+    }
+    x += g->w;
+    n++;
+  }
+}
+
+static void ledClear() {
+  uint8_t grid[8][12];
+  memset(grid, 0, sizeof grid);
+  ledShow(grid);
+}
+
+static void ledDrawFixed(const char *s) {
+  uint8_t grid[8][12];
+  memset(grid, 0, sizeof grid);
+  if (!s || !s[0] || strcmp(s, "----") == 0) {
+    for (int x = 2; x <= 9; x++) grid[3][x] = 1;
+    ledShow(grid);
+    return;
+  }
+  int n = (int)strlen(s);
+  if (n > 6) n = 6;
+  if (n <= 2) {
+    int gap = 1;
+    int w = n * 5 + (n - 1) * gap;
+    int x = (12 - w) / 2;
+    for (int i = 0; i < n; i++) {
+      int idx = ledFontIndex(s[i]);
+      if (idx >= 0) ledStamp(grid, x, 0, LED5_ROWS[idx], 7, 5);
+      x += 5 + gap;
+    }
+  } else if (n <= 4) {
+    char tmp[8];
+    memcpy(tmp, s, (size_t)n);
+    tmp[n] = 0;
+    ledPaint3(grid, tmp, n <= 3 ? 1 : 0);
+  } else {
+    int w = n * 2;
+    int x = (12 - w) / 2;
+    if (x < 0) x = 0;
+    for (int i = 0; i < n; i++) {
+      int idx = ledFontIndex(s[i]);
+      if (idx >= 0) ledStamp(grid, x, 1, LED2_ROWS[idx], 5, 2);
+      x += 2;
+    }
+  }
+  ledShow(grid);
+}
+
+static void serviceLedDelta() {
+  char next[12];
+  if (refMark.on && refMark.hasVoc && sgp.present && sgp.have && sgp.condLeft == 0) {
+    long d = (long)sgp.voc - (long)refMark.voc;
+    snprintf(next, sizeof next, "%ld", d);
+  } else {
+    copyMsg(next, sizeof next, "----");
+  }
+  if (!ledForce && ledPhase == 9 && strcmp(next, ledSnap) == 0) return;
+  ledForce = false;
+  ledPhase = 9;
+  copyMsg(ledSnap, sizeof ledSnap, next);
+  ledDrawFixed(next);
+}
+
 static void ledAdd(const char *piece) {
   if (!piece || !piece[0]) return;
   size_t n = strlen(ledText);
@@ -2606,50 +2795,79 @@ static void ledCompose() {
   ledText[0] = 0;
   char piece[28];
   char num[16];
-  if (scd.present && scd.have) {
-    snprintf(piece, sizeof piece, "CO2 %u", scd.co2);
-    ledAdd(piece);
+  const uint8_t mask = persist.reserved[0];
+  bool selected = false;
+  bool attached = false;
+  if (mask & LED_CO2) {
+    selected = true;
+    if (scd.present) attached = true;
+    if (scd.present && scd.have) {
+      snprintf(piece, sizeof piece, "CO2 %u", scd.co2);
+      ledAdd(piece);
+    }
   }
-  if (sgp.present && sgp.have) {
-    snprintf(piece, sizeof piece, "VOC %u", sgp.voc);
-    ledAdd(piece);
+  if (mask & LED_VOC) {
+    selected = true;
+    if (sgp.present) attached = true;
+    if (sgp.present && sgp.have) {
+      snprintf(piece, sizeof piece, "VOC %u", sgp.voc);
+      ledAdd(piece);
+    }
   }
-  if (sgp.present && sgp.haveNox) {
-    snprintf(piece, sizeof piece, "NOX %u", sgp.nox);
-    ledAdd(piece);
+  if (mask & LED_NOX) {
+    selected = true;
+    if (sgp.present) attached = true;
+    if (sgp.present && sgp.haveNox) {
+      snprintf(piece, sizeof piece, "NOX %u", sgp.nox);
+      ledAdd(piece);
+    }
   }
   bool cleaning = sps.cleanUntil && (int32_t)(millis() - sps.cleanUntil) < 0;
-  if (sps.present && sps.have && !cleaning) {
-    fmtFixed(num, sizeof num, sps.smooth[1], sps.smooth[1] >= 100.0f ? 0 : 1);
-    snprintf(piece, sizeof piece, "PM %s", num);
-    ledAdd(piece);
+  if (mask & LED_PM) {
+    selected = true;
+    if (sps.present) attached = true;
+    if (sps.present && sps.have && !cleaning) {
+      fmtFixed(num, sizeof num, sps.smooth[1], sps.smooth[1] >= 100.0f ? 0 : 1);
+      snprintf(piece, sizeof piece, "PM %s", num);
+      ledAdd(piece);
+    }
   }
-  if (bmp.present && bmp.have) {
-    fmtFixed(num, sizeof num, bmp.pPa / 100.0f, 1);
-    snprintf(piece, sizeof piece, "P %s", num);
-    ledAdd(piece);
+  if (mask & LED_P) {
+    selected = true;
+    if (bmp.present) attached = true;
+    if (bmp.present && bmp.have) {
+      fmtFixed(num, sizeof num, bmp.pPa / 100.0f, 1);
+      snprintf(piece, sizeof piece, "P %s", num);
+      ledAdd(piece);
+    }
   }
-  if (sht.present && sht.have) {
-    char hum[16];
-    fmtFixed(num, sizeof num, sht.tc, 1);
-    fmtFixed(hum, sizeof hum, sht.rh, 0);
-    snprintf(piece, sizeof piece, "%sC %s%%", num, hum);
-    ledAdd(piece);
-  } else if (scd.present && scd.have) {
-    char hum[16];
-    fmtFixed(num, sizeof num, scd.tc, 1);
-    fmtFixed(hum, sizeof hum, scd.rh, 0);
-    snprintf(piece, sizeof piece, "%sC %s%%", num, hum);
-    ledAdd(piece);
-  } else if (bmp.present && bmp.have) {
-    fmtFixed(num, sizeof num, bmp.tc, 1);
-    snprintf(piece, sizeof piece, "%sC", num);
-    ledAdd(piece);
+  if (mask & LED_TH) {
+    selected = true;
+    if (sht.present || scd.present || bmp.present) attached = true;
+    if (sht.present && sht.have) {
+      char hum[16];
+      fmtFixed(num, sizeof num, sht.tc, 1);
+      fmtFixed(hum, sizeof hum, sht.rh, 0);
+      snprintf(piece, sizeof piece, "%sC %s%%", num, hum);
+      ledAdd(piece);
+    } else if (scd.present && scd.have) {
+      char hum[16];
+      fmtFixed(num, sizeof num, scd.tc, 1);
+      fmtFixed(hum, sizeof hum, scd.rh, 0);
+      snprintf(piece, sizeof piece, "%sC %s%%", num, hum);
+      ledAdd(piece);
+    } else if (bmp.present && bmp.have) {
+      fmtFixed(num, sizeof num, bmp.tc, 1);
+      snprintf(piece, sizeof piece, "%sC", num);
+      ledAdd(piece);
+    }
   }
   if (!ledText[0]) {
-    copyMsg(ledText, sizeof ledText,
-            (scd.present || bmp.present || sht.present || sgp.present || sps.present)
-                ? "WAIT" : "NO SENSOR");
+    if (!selected) {
+      ledWidth = 0;
+      return;
+    }
+    copyMsg(ledText, sizeof ledText, attached ? "WAIT" : "NO SENSOR");
   }
   ledWidth = ledMeasure(ledText);
   if (ledWidth < 1) ledWidth = 1;
@@ -2670,6 +2888,23 @@ static void ledStart() {
 
 static void serviceLed() {
   if (!ledOk) return;
+  if (persist.reserved[1]) {
+    serviceLedDelta();
+    return;
+  }
+  if ((persist.reserved[0] & LED_ALL) == 0) {
+    if (ledPhase != 8 || ledForce) {
+      ledPhase = 8;
+      ledForce = false;
+      ledClear();
+    }
+    return;
+  }
+  if (ledForce || ledPhase == 8 || ledPhase == 9) {
+    ledForce = false;
+    ledStart();
+    return;
+  }
   if ((int32_t)(millis() - ledDue) < 0) return;
   if (ledPhase == 0) {
     ledPhase = 1;
