@@ -251,40 +251,40 @@ static uint16_t crc16(const uint8_t *d, size_t n) {
 }
 
 static bool i2cPing(uint8_t addr) {
-  Wire.beginTransmission(addr);
-  return Wire.endTransmission() == 0;
+  Wire1.beginTransmission(addr);
+  return Wire1.endTransmission() == 0;
 }
 
 static bool sensWrite(uint8_t addr, uint16_t cmd) {
-  Wire.beginTransmission(addr);
-  Wire.write((uint8_t)(cmd >> 8));
-  Wire.write((uint8_t)(cmd & 0xFF));
-  return Wire.endTransmission() == 0;
+  Wire1.beginTransmission(addr);
+  Wire1.write((uint8_t)(cmd >> 8));
+  Wire1.write((uint8_t)(cmd & 0xFF));
+  return Wire1.endTransmission() == 0;
 }
 
 static bool sensWriteWords(uint8_t addr, uint16_t cmd, const uint16_t *words, uint8_t n) {
-  Wire.beginTransmission(addr);
-  Wire.write((uint8_t)(cmd >> 8));
-  Wire.write((uint8_t)(cmd & 0xFF));
+  Wire1.beginTransmission(addr);
+  Wire1.write((uint8_t)(cmd >> 8));
+  Wire1.write((uint8_t)(cmd & 0xFF));
   for (uint8_t i = 0; i < n; i++) {
     uint8_t b[2];
     b[0] = (uint8_t)(words[i] >> 8);
     b[1] = (uint8_t)(words[i] & 0xFF);
-    Wire.write(b[0]);
-    Wire.write(b[1]);
-    Wire.write(sensCrc(b, 2));
+    Wire1.write(b[0]);
+    Wire1.write(b[1]);
+    Wire1.write(sensCrc(b, 2));
   }
-  return Wire.endTransmission() == 0;
+  return Wire1.endTransmission() == 0;
 }
 
 static bool sensReadWords(uint8_t addr, uint16_t *words, uint8_t n) {
   size_t need = (size_t)n * 3;
-  if (Wire.requestFrom(addr, need) != need) return false;
+  if (Wire1.requestFrom(addr, need) != need) return false;
   for (uint8_t i = 0; i < n; i++) {
     uint8_t b[2];
-    b[0] = (uint8_t)Wire.read();
-    b[1] = (uint8_t)Wire.read();
-    uint8_t c = (uint8_t)Wire.read();
+    b[0] = (uint8_t)Wire1.read();
+    b[1] = (uint8_t)Wire1.read();
+    uint8_t c = (uint8_t)Wire1.read();
     if (sensCrc(b, 2) != c) return false;
     words[i] = ((uint16_t)b[0] << 8) | b[1];
   }
@@ -295,12 +295,12 @@ static bool sensReadRaw(uint8_t addr, uint8_t *out, uint8_t dataLen) {
   if (dataLen & 1) return false;
   size_t words = dataLen / 2;
   size_t need = words * 3;
-  if (Wire.requestFrom(addr, need) != need) return false;
+  if (Wire1.requestFrom(addr, need) != need) return false;
   for (size_t i = 0; i < words; i++) {
     uint8_t b[2];
-    b[0] = (uint8_t)Wire.read();
-    b[1] = (uint8_t)Wire.read();
-    uint8_t c = (uint8_t)Wire.read();
+    b[0] = (uint8_t)Wire1.read();
+    b[1] = (uint8_t)Wire1.read();
+    uint8_t c = (uint8_t)Wire1.read();
     if (sensCrc(b, 2) != c) return false;
     out[i * 2] = b[0];
     out[i * 2 + 1] = b[1];
@@ -451,19 +451,19 @@ static void noteOk(uint8_t *fail, bool *online) {
 }
 
 static bool bmpRead(uint8_t reg, uint8_t *dst, uint8_t len) {
-  Wire.beginTransmission(bmp.addr);
-  Wire.write(reg);
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(bmp.addr, (size_t)len) != len) return false;
-  for (uint8_t i = 0; i < len; i++) dst[i] = (uint8_t)Wire.read();
+  Wire1.beginTransmission(bmp.addr);
+  Wire1.write(reg);
+  if (Wire1.endTransmission(false) != 0) return false;
+  if (Wire1.requestFrom(bmp.addr, (size_t)len) != len) return false;
+  for (uint8_t i = 0; i < len; i++) dst[i] = (uint8_t)Wire1.read();
   return true;
 }
 
 static bool bmpWrite(uint8_t reg, const uint8_t *src, uint8_t len) {
-  Wire.beginTransmission(bmp.addr);
-  Wire.write(reg);
-  for (uint8_t i = 0; i < len; i++) Wire.write(src[i]);
-  return Wire.endTransmission() == 0;
+  Wire1.beginTransmission(bmp.addr);
+  Wire1.write(reg);
+  for (uint8_t i = 0; i < len; i++) Wire1.write(src[i]);
+  return Wire1.endTransmission() == 0;
 }
 
 static bool bmpApply() {
@@ -700,9 +700,9 @@ static void shtConvert(uint16_t tt, uint16_t rt, float *t, float *rh) {
 }
 
 static bool shtReadFrame(uint16_t *tt, uint16_t *rt) {
-  if (Wire.requestFrom(sht.addr, (size_t)6) != 6) return false;
+  if (Wire1.requestFrom(sht.addr, (size_t)6) != 6) return false;
   uint8_t b[6];
-  for (int i = 0; i < 6; i++) b[i] = (uint8_t)Wire.read();
+  for (int i = 0; i < 6; i++) b[i] = (uint8_t)Wire1.read();
   if (sensCrc(b, 2) != b[2]) return false;
   if (sensCrc(b + 3, 2) != b[5]) return false;
   *tt = ((uint16_t)b[0] << 8) | b[1];
@@ -711,9 +711,9 @@ static bool shtReadFrame(uint16_t *tt, uint16_t *rt) {
 }
 
 static bool shtCommand(uint8_t cmd, uint16_t waitMs, uint16_t *tt, uint16_t *rt) {
-  Wire.beginTransmission(sht.addr);
-  Wire.write(cmd);
-  if (Wire.endTransmission() != 0) return false;
+  Wire1.beginTransmission(sht.addr);
+  Wire1.write(cmd);
+  if (Wire1.endTransmission() != 0) return false;
   delay(waitMs);
   return shtReadFrame(tt, rt);
 }
@@ -732,9 +732,9 @@ static bool shtInit() {
   else if (i2cPing(0x45)) addr = 0x45;
   else return false;
   sht.addr = addr;
-  Wire.beginTransmission(addr);
-  Wire.write(0x94);
-  Wire.endTransmission();
+  Wire1.beginTransmission(addr);
+  Wire1.write(0x94);
+  Wire1.endTransmission();
   delay(2);
   uint16_t a = 0, b = 0;
   if (!shtCommand(0x89, 1, &a, &b)) return false;
@@ -1271,9 +1271,9 @@ static void serviceJob() {
       uint8_t level = heatLevel;
       if (level > 2) level = 2;
       uint8_t dur = heatLong ? 1 : 0;
-      Wire.beginTransmission(sht.addr);
-      Wire.write(cmd[level][dur]);
-      if (Wire.endTransmission() != 0) {
+      Wire1.beginTransmission(sht.addr);
+      Wire1.write(cmd[level][dur]);
+      if (Wire1.endTransmission() != 0) {
         endJob("SHT45 heater did not acknowledge.");
         return;
       }
@@ -2485,8 +2485,8 @@ void benchSetup() {
   if (sensCrc(tv, 2) != 0x92) Serial.println("CRC self-test failed");
 
   recoverBus();
-  Wire.begin();
-  Wire.setClock(100000);
+  Wire1.begin();
+  Wire1.setClock(100000);
   scanI2c();
   if (i2cPing(SCD_ADDR)) scdInit();
   if (i2cPing(0x47) || i2cPing(0x46)) bmpInit();
