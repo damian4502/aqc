@@ -2,8 +2,9 @@
     Sensor-bench firmware for the Arduino UNO R4 WiFi.
 
     Talks to whichever of SCD41, BMP581, SHT45, SGP41 and SPS30 answer
-    on I2C, serves a single page on its own access point, and keeps the
-    measurement settings that are not stored inside a sensor in EEPROM.
+    on I2C, serves a single page on its own access point, and scrolls the
+    live readings on the onboard 12x8 LED matrix. Settings that a sensor
+    does not keep itself are stored in EEPROM.
 
     Change AP_SSID / AP_PASS below if you want a different network.
     I2C is 100 kHz because that is the maximum for the SCD41 and SPS30.
@@ -18,6 +19,7 @@
 #include <string.h>
 #include <stdlib.h>
 
+#include "Arduino_LED_Matrix.h"
 #include "sensirion_gas_index_algorithm.h"
 #include "web_page.h"
 #include "bench_api.h"
@@ -2458,6 +2460,238 @@ static void serialSnapshot() {
   Serial.println(line);
 }
 
+// 3x5 glyphs. Column bit 0 is the top row. Width does not include the 1px gap.
+struct LedGlyph {
+  char ch;
+  uint8_t w;
+  uint8_t c0, c1, c2;
+};
+
+static const LedGlyph LED_GLYPHS[] = {
+  { '0', 3, 0x1F, 0x11, 0x1F },
+  { '1', 3, 0x12, 0x1F, 0x10 },
+  { '2', 3, 0x1D, 0x15, 0x17 },
+  { '3', 3, 0x15, 0x15, 0x1F },
+  { '4', 3, 0x07, 0x04, 0x1F },
+  { '5', 3, 0x17, 0x15, 0x1D },
+  { '6', 3, 0x1F, 0x15, 0x1D },
+  { '7', 3, 0x01, 0x01, 0x1F },
+  { '8', 3, 0x1F, 0x15, 0x1F },
+  { '9', 3, 0x17, 0x15, 0x1F },
+  { 'A', 3, 0x1E, 0x05, 0x1E },
+  { 'B', 3, 0x1F, 0x15, 0x0A },
+  { 'C', 3, 0x1F, 0x11, 0x11 },
+  { 'D', 3, 0x1F, 0x11, 0x0E },
+  { 'E', 3, 0x1F, 0x15, 0x11 },
+  { 'F', 3, 0x1F, 0x05, 0x01 },
+  { 'G', 3, 0x1F, 0x11, 0x1D },
+  { 'H', 3, 0x1F, 0x04, 0x1F },
+  { 'I', 3, 0x11, 0x1F, 0x11 },
+  { 'J', 3, 0x18, 0x10, 0x1F },
+  { 'K', 3, 0x1F, 0x04, 0x1B },
+  { 'L', 3, 0x1F, 0x10, 0x10 },
+  { 'M', 3, 0x1F, 0x06, 0x1F },
+  { 'N', 3, 0x1F, 0x02, 0x1F },
+  { 'O', 3, 0x1F, 0x11, 0x1F },
+  { 'P', 3, 0x1F, 0x05, 0x07 },
+  { 'Q', 3, 0x0E, 0x11, 0x1E },
+  { 'R', 3, 0x1F, 0x0D, 0x17 },
+  { 'S', 3, 0x17, 0x15, 0x1D },
+  { 'T', 3, 0x01, 0x1F, 0x01 },
+  { 'U', 3, 0x1F, 0x10, 0x1F },
+  { 'V', 3, 0x0F, 0x10, 0x0F },
+  { 'W', 3, 0x1F, 0x0C, 0x1F },
+  { 'X', 3, 0x1B, 0x04, 0x1B },
+  { 'Y', 3, 0x03, 0x1C, 0x03 },
+  { 'Z', 3, 0x1D, 0x15, 0x17 },
+  { '-', 3, 0x04, 0x04, 0x04 },
+  { '.', 1, 0x10, 0x00, 0x00 },
+  { '%', 3, 0x11, 0x0E, 0x11 },
+  { ' ', 1, 0x00, 0x00, 0x00 },
+};
+
+static ArduinoLEDMatrix ledMatrix;
+static bool ledOk = false;
+static char ledText[100];
+static int ledWidth = 0;
+static int ledOffset = 0;
+static uint32_t ledDue = 0;
+static uint8_t ledPhase = 0;
+
+static const LedGlyph *ledGlyph(char ch) {
+  if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+  for (unsigned i = 0; i < sizeof LED_GLYPHS / sizeof LED_GLYPHS[0]; i++) {
+    if (LED_GLYPHS[i].ch == ch) return &LED_GLYPHS[i];
+  }
+  return 0;
+}
+
+static int ledMeasure(const char *s) {
+  int w = 0;
+  bool any = false;
+  for (; *s; s++) {
+    const LedGlyph *g = ledGlyph(*s);
+    if (!g) continue;
+    if (any) w += 1;
+    w += g->w;
+    any = true;
+  }
+  return w;
+}
+
+static uint32_t ledBitReverse(uint32_t x) {
+  x = ((x >> 1) & 0x55555555u) | ((x & 0x55555555u) << 1);
+  x = ((x >> 2) & 0x33333333u) | ((x & 0x33333333u) << 2);
+  x = ((x >> 4) & 0x0f0f0f0fu) | ((x & 0x0f0f0f0fu) << 4);
+  x = ((x >> 8) & 0x00ff00ffu) | ((x & 0x00ff00ffu) << 8);
+  x = ((x >> 16) & 0xffffu) | ((x & 0xffffu) << 16);
+  return x;
+}
+
+// loadFrame reverses each word, so the words are pre-reversed here.
+// Pixel (x, y) is LED index y * 12 + x.
+static void ledShow(const uint8_t grid[8][12]) {
+  uint8_t fb[12];
+  memset(fb, 0, sizeof fb);
+  int i = 0;
+  for (int y = 0; y < 8; y++) {
+    for (int x = 0; x < 12; x++, i++) {
+      if (grid[y][x]) fb[i >> 3] |= (uint8_t)(1u << (i & 7));
+    }
+  }
+  uint32_t frame[3];
+  memcpy(frame, fb, sizeof fb);
+  frame[0] = ledBitReverse(frame[0]);
+  frame[1] = ledBitReverse(frame[1]);
+  frame[2] = ledBitReverse(frame[2]);
+  ledMatrix.loadFrame(frame);
+}
+
+static void ledDraw() {
+  uint8_t grid[8][12];
+  memset(grid, 0, sizeof grid);
+  int x = (ledWidth <= 12) ? (12 - ledWidth) / 2 : -ledOffset;
+  bool any = false;
+  for (const char *s = ledText; *s; s++) {
+    const LedGlyph *g = ledGlyph(*s);
+    if (!g) continue;
+    if (any) x += 1;
+    any = true;
+    const uint8_t cols[3] = { g->c0, g->c1, g->c2 };
+    for (uint8_t c = 0; c < g->w && c < 3; c++) {
+      int sx = x + c;
+      if (sx < 0 || sx >= 12) continue;
+      for (uint8_t r = 0; r < 5; r++) {
+        if (cols[c] & (1u << r)) grid[1 + r][sx] = 1;
+      }
+    }
+    x += g->w;
+  }
+  ledShow(grid);
+}
+
+static void ledAdd(const char *piece) {
+  if (!piece || !piece[0]) return;
+  size_t n = strlen(ledText);
+  if (n > 0) {
+    if (n + 3 >= sizeof ledText) return;
+    ledText[n++] = ' ';
+    ledText[n++] = ' ';
+    ledText[n] = 0;
+  }
+  strncat(ledText, piece, sizeof ledText - strlen(ledText) - 1);
+}
+
+static void ledCompose() {
+  ledText[0] = 0;
+  char piece[28];
+  char num[16];
+  if (scd.present && scd.have) {
+    snprintf(piece, sizeof piece, "CO2 %u", scd.co2);
+    ledAdd(piece);
+  }
+  if (sgp.present && sgp.have) {
+    snprintf(piece, sizeof piece, "VOC %u", sgp.voc);
+    ledAdd(piece);
+  }
+  if (sgp.present && sgp.haveNox) {
+    snprintf(piece, sizeof piece, "NOX %u", sgp.nox);
+    ledAdd(piece);
+  }
+  bool cleaning = sps.cleanUntil && (int32_t)(millis() - sps.cleanUntil) < 0;
+  if (sps.present && sps.have && !cleaning) {
+    fmtFixed(num, sizeof num, sps.smooth[1], sps.smooth[1] >= 100.0f ? 0 : 1);
+    snprintf(piece, sizeof piece, "PM %s", num);
+    ledAdd(piece);
+  }
+  if (bmp.present && bmp.have) {
+    fmtFixed(num, sizeof num, bmp.pPa / 100.0f, 1);
+    snprintf(piece, sizeof piece, "P %s", num);
+    ledAdd(piece);
+  }
+  if (sht.present && sht.have) {
+    char hum[16];
+    fmtFixed(num, sizeof num, sht.tc, 1);
+    fmtFixed(hum, sizeof hum, sht.rh, 0);
+    snprintf(piece, sizeof piece, "%sC %s%%", num, hum);
+    ledAdd(piece);
+  } else if (scd.present && scd.have) {
+    char hum[16];
+    fmtFixed(num, sizeof num, scd.tc, 1);
+    fmtFixed(hum, sizeof hum, scd.rh, 0);
+    snprintf(piece, sizeof piece, "%sC %s%%", num, hum);
+    ledAdd(piece);
+  } else if (bmp.present && bmp.have) {
+    fmtFixed(num, sizeof num, bmp.tc, 1);
+    snprintf(piece, sizeof piece, "%sC", num);
+    ledAdd(piece);
+  }
+  if (!ledText[0]) {
+    copyMsg(ledText, sizeof ledText,
+            (scd.present || bmp.present || sht.present || sgp.present || sps.present)
+                ? "WAIT" : "NO SENSOR");
+  }
+  ledWidth = ledMeasure(ledText);
+  if (ledWidth < 1) ledWidth = 1;
+}
+
+static void ledStart() {
+  ledCompose();
+  ledOffset = 0;
+  if (ledWidth <= 12) {
+    ledPhase = 2;
+    ledDue = millis() + 1800;
+  } else {
+    ledPhase = 0;
+    ledDue = millis() + 700;
+  }
+  ledDraw();
+}
+
+static void serviceLed() {
+  if (!ledOk) return;
+  if ((int32_t)(millis() - ledDue) < 0) return;
+  if (ledPhase == 0) {
+    ledPhase = 1;
+    ledDue = millis() + 50;
+    return;
+  }
+  if (ledPhase == 1) {
+    int limit = ledWidth - 12;
+    if (limit < 0) limit = 0;
+    if (ledOffset < limit) {
+      ledOffset++;
+      ledDraw();
+      ledDue = millis() + 50;
+      return;
+    }
+    ledPhase = 2;
+    ledDue = millis() + 800;
+    return;
+  }
+  ledStart();
+}
+
 void benchSetup() {
   Serial.begin(115200);
   uint32_t waitSerial = millis();
@@ -2527,6 +2761,10 @@ void benchSetup() {
   shtPollAt = now + 300;
   sgpPollAt = now + 400;
   spsPollAt = now + 800;
+
+  ledOk = ledMatrix.begin() != 0;
+  if (!ledOk) Serial.println("LED matrix did not start");
+  else ledStart();
 }
 
 void benchLoop() {
@@ -2543,4 +2781,5 @@ void benchLoop() {
   pollSgp(now);
   pollSps(now);
   serialSnapshot();
+  serviceLed();
 }

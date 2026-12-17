@@ -11,9 +11,25 @@ The sketch uses only the libraries that ship with the UNO R4 WiFi core (Wire, Wi
 3. Board: **Arduino UNO R4 WiFi**.
 4. Upload. No extra libraries.
 
-Compiled size on core 1.6.0 is about 134 KB of flash (51%) and 18 KB of SRAM (53%).
+Compiled size on core 1.6.0 is about 137 KB of flash (52%) and 18 KB of SRAM (54%).
 
 On the serial monitor at 115200 the board prints the access-point name, the page address, and the sensors it found.
+
+## Onboard LED matrix
+
+The 12×8 matrix on the UNO R4 scrolls the current readings. It is a glanceable copy of the page, not a replacement. The library ships with the board core, so nothing extra is installed.
+
+Only a sensor that already has a sample is included. The line is rebuilt at the end of each pass:
+
+| Field | Meaning |
+|---|---|
+| `CO2` | SCD41, ppm |
+| `VOC` / `NOX` | SGP41 raw signals, not the gas index |
+| `PM` | SPS30 PM2.5, µg/m³. Hidden during the 10 s fan clean |
+| `P` | BMP581, hPa |
+| `23.4C 41%` | SHT45 when it is present, otherwise the SCD41, otherwise BMP581 temperature only |
+
+`WAIT` means a sensor is connected but has not reported yet. `NO SENSOR` means the bus scan found none. The scroll does not stop the sensors or the web page. Nothing about the matrix is stored.
 
 ## Wi-Fi
 
