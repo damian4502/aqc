@@ -21,7 +21,7 @@ The 12×8 matrix on the UNO R4 shows the current readings. It is a glanceable co
 
 The page has an **LED matrix** card. Tick the fields that should scroll, and press **Save LED**. Unchecked fields are left out. The choice is stored on the Uno and survives a restart. With every field off, the matrix stays dark.
 
-**VOC delta only** replaces that scroll. After **Mark reference**, the matrix shows just the live VOC raw change: one static number, redrawn on every new sample, with no label, unit or scrolling. Positive means the air is higher than the marked reference. A horizontal bar means the SGP41 has no sample yet, is still in the 10 s conditioning, or no VOC reference is marked.
+**Fixed number** replaces that scroll with one static value, redrawn whenever the number changes. No label, no unit, no other fields. After **Mark reference** the choices are the live change of CO2 (ppm), VOC raw, NOx raw, PM2.5 (µg/m³), pressure (pascals), temperature (°C) or humidity (%). Positive means this air is higher than the marked reference. A horizontal bar means that sensor has no sample yet, is still conditioning or cleaning, or that quantity was not in the mark. Temperature and humidity follow the same source as the scroll: SHT45, otherwise SCD41, otherwise BMP581 temperature only. An older save of "VOC delta only" still selects VOC.
 
 The scrolling line, when that mode is off, is rebuilt at the end of each pass from the ticked fields:
 

@@ -77,6 +77,14 @@ static const uint8_t LED_P = 1u << 4;
 static const uint8_t LED_TH = 1u << 5;
 static const uint8_t LED_ALL = 0x3F;
 static const uint8_t LED_CFG = 0xA5;
+// reserved[1] is the fixed-number mode. 1 stays VOC so an older save still means VOC delta.
+static const uint8_t LED_FIX_VOC = 1;
+static const uint8_t LED_FIX_CO2 = 2;
+static const uint8_t LED_FIX_NOX = 3;
+static const uint8_t LED_FIX_PM = 4;
+static const uint8_t LED_FIX_P = 5;
+static const uint8_t LED_FIX_T = 6;
+static const uint8_t LED_FIX_RH = 7;
 static uint16_t ledSeq = 1;
 static bool ledForce = false;
 static char ledSnap[12];
@@ -148,9 +156,10 @@ struct AltPoint {
 };
 
 struct RefState {
-  bool on, hasCo2, hasVoc, hasNox, hasPm;
-  float co2, voc, nox, pm;
+  bool on, hasCo2, hasVoc, hasNox, hasPm, hasP, hasT, hasRh;
+  float co2, voc, nox, pm, pPa, tC, rh;
   float maxCo2, maxVoc, maxNox;
+  uint8_t tFrom, rhFrom;
 };
 
 enum JobKind : uint8_t {
@@ -425,7 +434,7 @@ static void sanitizePersist() {
     persist.reserved[3] = 0;
   }
   persist.reserved[0] &= LED_ALL;
-  persist.reserved[1] = persist.reserved[1] ? 1 : 0;
+  if (persist.reserved[1] > LED_FIX_RH) persist.reserved[1] = 0;
 }
 
 static void savePersist() {
@@ -1478,6 +1487,31 @@ static void fmtFixed(char *dst, size_t n, float v, int dec) {
   else snprintf(dst, n, "%s%lu.%0*lu", neg ? "-" : "", (unsigned long)whole, dec, (unsigned long)frac);
 }
 
+// from: 1 SHT45, 2 SCD41, 3 BMP581. Humidity exists only for 1 and 2.
+static bool benchClimate(float *tc, float *rh, bool *haveRh, uint8_t *from) {
+  if (sht.present && sht.have) {
+    if (tc) *tc = sht.tc;
+    if (rh) *rh = sht.rh;
+    if (haveRh) *haveRh = true;
+    if (from) *from = 1;
+    return true;
+  }
+  if (scd.present && scd.have) {
+    if (tc) *tc = scd.tc;
+    if (rh) *rh = scd.rh;
+    if (haveRh) *haveRh = true;
+    if (from) *from = 2;
+    return true;
+  }
+  if (bmp.present && bmp.have) {
+    if (tc) *tc = bmp.tc;
+    if (haveRh) *haveRh = false;
+    if (from) *from = 3;
+    return true;
+  }
+  return false;
+}
+
 static void jNum(const char *k, float v, int dec) {
   jKey(k);
   char b[24];
@@ -1588,6 +1622,25 @@ static void buildLive() {
     jNum("pm", refMark.pm, 2);
     if (sps.have) jNum("dpm", sps.smooth[1] - refMark.pm, 2);
     else jNull("dpm");
+  }
+  if (refMark.on && refMark.hasP) {
+    jNum("p", refMark.pPa, 0);
+    if (bmp.have) jNum("dp", bmp.pPa - refMark.pPa, 0);
+    else jNull("dp");
+  }
+  float cT = 0, cRh = 0;
+  bool cHaveRh = false;
+  uint8_t cFrom = 0;
+  bool cOk = benchClimate(&cT, &cRh, &cHaveRh, &cFrom);
+  if (refMark.on && refMark.hasT) {
+    jNum("t", refMark.tC, 1);
+    if (cOk && cFrom == refMark.tFrom) jNum("dt", cT - refMark.tC, 1);
+    else jNull("dt");
+  }
+  if (refMark.on && refMark.hasRh) {
+    jNum("rh", refMark.rh, 1);
+    if (cOk && cHaveRh && cFrom == refMark.rhFrom) jNum("drh", cRh - refMark.rh, 1);
+    else jNull("drh");
   }
   jEndObj();
 
@@ -1841,7 +1894,7 @@ static void buildLive() {
   jKeyObj("led");
   jInt("seq", ledSeq);
   jInt("mask", persist.reserved[0] & LED_ALL);
-  jInt("delta", persist.reserved[1] ? 1 : 0);
+  jInt("delta", persist.reserved[1]);
   jEndObj();
   jFinish();
 }
@@ -1923,6 +1976,23 @@ static void markRef() {
     refMark.hasPm = true;
     refMark.pm = sps.smooth[1];
   }
+  if (bmp.have) {
+    refMark.hasP = true;
+    refMark.pPa = bmp.pPa;
+  }
+  float tc = 0, rh = 0;
+  bool haveRh = false;
+  uint8_t from = 0;
+  if (benchClimate(&tc, &rh, &haveRh, &from)) {
+    refMark.hasT = true;
+    refMark.tC = tc;
+    refMark.tFrom = from;
+    if (haveRh) {
+      refMark.hasRh = true;
+      refMark.rh = rh;
+      refMark.rhFrom = from;
+    }
+  }
 }
 
 static bool spsSetClean(uint32_t seconds) {
@@ -1989,6 +2059,11 @@ static void handlePath(WiFiClient &client, const char *path, const char *q) {
       sendJson(client);
       return;
     }
+    if (delta < 0 || delta > LED_FIX_RH) {
+      buildAction(false, "Unknown LED mode.");
+      sendJson(client);
+      return;
+    }
     uint8_t mask = 0;
     if (co2) mask |= LED_CO2;
     if (voc) mask |= LED_VOC;
@@ -1997,13 +2072,21 @@ static void handlePath(WiFiClient &client, const char *path, const char *q) {
     if (p) mask |= LED_P;
     if (th) mask |= LED_TH;
     persist.reserved[0] = mask;
-    persist.reserved[1] = delta ? 1 : 0;
+    persist.reserved[1] = (uint8_t)delta;
     persist.reserved[2] = LED_CFG;
     savePersist();
     bump(&ledSeq);
     ledForce = true;
     ledSnap[0] = 0;
-    buildAction(true, delta ? "LED shows the VOC delta only." : "LED fields stored on the Uno.");
+    const char *msg = "LED fields stored on the Uno.";
+    if (delta == LED_FIX_VOC) msg = "LED shows the VOC delta only.";
+    else if (delta == LED_FIX_CO2) msg = "LED shows the CO2 delta only.";
+    else if (delta == LED_FIX_NOX) msg = "LED shows the NOx delta only.";
+    else if (delta == LED_FIX_PM) msg = "LED shows the PM2.5 delta only.";
+    else if (delta == LED_FIX_P) msg = "LED shows the pressure delta only.";
+    else if (delta == LED_FIX_T) msg = "LED shows the temperature delta only.";
+    else if (delta == LED_FIX_RH) msg = "LED shows the humidity delta only.";
+    buildAction(true, msg);
     sendJson(client);
     return;
   }
@@ -2671,11 +2754,13 @@ static const uint8_t LED2_ROWS[][5] = {
   { 0x03, 0x01, 0x03, 0x01, 0x03 },
   { 0x03, 0x03, 0x03, 0x02, 0x03 },
   { 0x00, 0x00, 0x03, 0x00, 0x00 },
+  { 0x00, 0x00, 0x00, 0x00, 0x03 },
 };
 
 static int ledFontIndex(char ch) {
   if (ch >= '0' && ch <= '9') return ch - '0';
   if (ch == '-') return 10;
+  if (ch == '.') return 11;
   return -1;
 }
 
@@ -2764,13 +2849,41 @@ static void ledDrawFixed(const char *s) {
   ledShow(grid);
 }
 
+static void ledPutDelta(char *dst, size_t n, float d, int dec) {
+  fmtFixed(dst, n, d, dec);
+  if (dec > 0 && strlen(dst) > 6) fmtFixed(dst, n, d, 0);
+}
+
 static void serviceLedDelta() {
   char next[12];
-  if (refMark.on && refMark.hasVoc && sgp.present && sgp.have && sgp.condLeft == 0) {
-    long d = (long)sgp.voc - (long)refMark.voc;
-    snprintf(next, sizeof next, "%ld", d);
-  } else {
-    copyMsg(next, sizeof next, "----");
+  copyMsg(next, sizeof next, "----");
+  uint8_t mode = persist.reserved[1];
+  if (refMark.on && mode == LED_FIX_VOC) {
+    if (refMark.hasVoc && sgp.present && sgp.have && sgp.condLeft == 0)
+      snprintf(next, sizeof next, "%ld", (long)sgp.voc - (long)refMark.voc);
+  } else if (refMark.on && mode == LED_FIX_CO2) {
+    if (refMark.hasCo2 && scd.present && scd.have)
+      snprintf(next, sizeof next, "%ld", (long)scd.co2 - (long)refMark.co2);
+  } else if (refMark.on && mode == LED_FIX_NOX) {
+    if (refMark.hasNox && sgp.present && sgp.haveNox && sgp.condLeft == 0)
+      snprintf(next, sizeof next, "%ld", (long)sgp.nox - (long)refMark.nox);
+  } else if (refMark.on && mode == LED_FIX_PM) {
+    bool cleaning = sps.cleanUntil && (int32_t)(millis() - sps.cleanUntil) < 0;
+    if (refMark.hasPm && sps.present && sps.have && !cleaning)
+      ledPutDelta(next, sizeof next, sps.smooth[1] - refMark.pm, fabsf(sps.smooth[1] - refMark.pm) >= 100.f ? 0 : 1);
+  } else if (refMark.on && mode == LED_FIX_P) {
+    if (refMark.hasP && bmp.present && bmp.have)
+      snprintf(next, sizeof next, "%ld", (long)lroundf(bmp.pPa - refMark.pPa));
+  } else if (refMark.on && (mode == LED_FIX_T || mode == LED_FIX_RH)) {
+    float tc = 0, rh = 0;
+    bool haveRh = false;
+    uint8_t from = 0;
+    if (benchClimate(&tc, &rh, &haveRh, &from)) {
+      if (mode == LED_FIX_T && refMark.hasT && refMark.tFrom == from)
+        ledPutDelta(next, sizeof next, tc - refMark.tC, 1);
+      if (mode == LED_FIX_RH && refMark.hasRh && haveRh && refMark.rhFrom == from)
+        ledPutDelta(next, sizeof next, rh - refMark.rh, 1);
+    }
   }
   if (!ledForce && ledPhase == 9 && strcmp(next, ledSnap) == 0) return;
   ledForce = false;

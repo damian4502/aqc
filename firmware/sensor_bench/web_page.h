@@ -99,8 +99,17 @@ footer { color:var(--muted); font-size:12px; margin-top:18px; }
   <h2>LED matrix</h2>
   <p class="note">Choose what the onboard 12×8 matrix shows. The choice is kept on the Uno.</p>
   <form id="formLed">
-    <label class="chk"><input id="ledDelta" type="checkbox"> VOC delta only</label>
-    <p class="note">After Mark reference, the matrix shows only the live VOC raw change: one static number, updated on every sample. No label, no unit, no scrolling. Positive means this air is higher than the mark. A bar means there is no delta yet.</p>
+    <label>Fixed number<select id="ledDelta">
+      <option value="0">Off — scroll the fields below</option>
+      <option value="2">CO2 delta only</option>
+      <option value="1">VOC delta only</option>
+      <option value="3">NOx delta only</option>
+      <option value="4">PM2.5 delta only</option>
+      <option value="5">Pressure delta only</option>
+      <option value="6">Temperature delta only</option>
+      <option value="7">Humidity delta only</option>
+    </select></label>
+    <p class="note">After Mark reference, the matrix shows only that live change: one static number, updated on every sample. No label, no unit, no scrolling. Positive means this air is higher than the mark. Pressure is the change in pascals. A bar means there is no delta yet. Off returns to the scrolling fields.</p>
     <div id="ledFields">
       <label class="chk"><input id="ledCo2" type="checkbox"> CO2</label>
       <label class="chk"><input id="ledVoc" type="checkbox"> VOC raw</label>
@@ -396,7 +405,8 @@ function render(j){
     $('ledPm').checked = !!(m & 8);
     $('ledP').checked = !!(m & 16);
     $('ledTh').checked = !!(m & 32);
-    $('ledDelta').checked = !!j.led.delta;
+    const mode = Number(j.led.delta);
+    $('ledDelta').value = (mode >= 1 && mode <= 7) ? String(mode) : '0';
     ledDeltaUi();
   });
   $('cardScd').hidden = !scd; $('cardBmp').hidden = !bmp; $('cardSht').hidden = !sht;
@@ -449,6 +459,9 @@ function render(j){
     if (ref.voc != null) lines.push('VOC ref ' + Math.round(ref.voc) + '   now ' + signed(ref.dvoc, 0, '') + '   peak ' + (ref.maxVoc != null ? Math.round(ref.maxVoc) : '—'));
     if (ref.nox != null) lines.push('NOx ref ' + Math.round(ref.nox) + '   now ' + signed(ref.dnox, 0, '') + '   peak ' + (ref.maxNox != null ? Math.round(ref.maxNox) : '—'));
     if (ref.pm != null) lines.push('PM2.5 ref ' + Number(ref.pm).toFixed(2) + '   now ' + signed(ref.dpm, 2, ''));
+    if (ref.p != null) lines.push('P ref ' + Math.round(ref.p) + ' Pa   now ' + signed(ref.dp, 0, ' Pa'));
+    if (ref.t != null) lines.push('T ref ' + Number(ref.t).toFixed(1) + '   now ' + signed(ref.dt, 1, ' °C'));
+    if (ref.rh != null) lines.push('RH ref ' + Number(ref.rh).toFixed(1) + '   now ' + signed(ref.drh, 1, ' %'));
     $('refTxt').textContent = lines.join('\n') || 'Reference stored, waiting for samples.';
   }
 
@@ -657,7 +670,7 @@ $('rescan').onclick = () => api('/rescan');
 $('refMark').onclick = () => api('/ref/mark');
 $('refClear').onclick = () => api('/ref/clear');
 function ledDeltaUi(){
-  const on = $('ledDelta').checked;
+  const on = $('ledDelta').value !== '0';
   ['ledCo2','ledVoc','ledNox','ledPm','ledP','ledTh'].forEach(id => { $(id).disabled = on; });
 }
 $('ledDelta').onchange = ledDeltaUi;
@@ -670,7 +683,7 @@ $('formLed').onsubmit = (e) => {
     pm: $('ledPm').checked ? 1 : 0,
     p: $('ledP').checked ? 1 : 0,
     th: $('ledTh').checked ? 1 : 0,
-    delta: $('ledDelta').checked ? 1 : 0
+    delta: $('ledDelta').value
   });
   api('/led/save?' + q.toString());
 };
