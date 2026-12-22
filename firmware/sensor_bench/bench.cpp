@@ -85,6 +85,15 @@ static const uint8_t LED_FIX_PM = 4;
 static const uint8_t LED_FIX_P = 5;
 static const uint8_t LED_FIX_T = 6;
 static const uint8_t LED_FIX_RH = 7;
+static const uint8_t LED_FIX_HS = 8;
+static const uint8_t LED_FIX_HP = 9;
+static const uint8_t LED_FIX_CO2_ABS = 10;
+static const uint8_t LED_FIX_VOC_ABS = 11;
+static const uint8_t LED_FIX_NOX_ABS = 12;
+static const uint8_t LED_FIX_PM_ABS = 13;
+static const uint8_t LED_FIX_P_ABS = 14;
+static const uint8_t LED_FIX_T_ABS = 15;
+static const uint8_t LED_FIX_RH_ABS = 16;
 static uint16_t ledSeq = 1;
 static bool ledForce = false;
 static char ledSnap[12];
@@ -434,7 +443,7 @@ static void sanitizePersist() {
     persist.reserved[3] = 0;
   }
   persist.reserved[0] &= LED_ALL;
-  if (persist.reserved[1] > LED_FIX_RH) persist.reserved[1] = 0;
+  if (persist.reserved[1] > LED_FIX_RH_ABS) persist.reserved[1] = 0;
 }
 
 static void savePersist() {
@@ -2059,7 +2068,7 @@ static void handlePath(WiFiClient &client, const char *path, const char *q) {
       sendJson(client);
       return;
     }
-    if (delta < 0 || delta > LED_FIX_RH) {
+    if (delta < 0 || delta > LED_FIX_RH_ABS) {
       buildAction(false, "Unknown LED mode.");
       sendJson(client);
       return;
@@ -2086,6 +2095,15 @@ static void handlePath(WiFiClient &client, const char *path, const char *q) {
     else if (delta == LED_FIX_P) msg = "LED shows the pressure delta only.";
     else if (delta == LED_FIX_T) msg = "LED shows the temperature delta only.";
     else if (delta == LED_FIX_RH) msg = "LED shows the humidity delta only.";
+    else if (delta == LED_FIX_HS) msg = "LED shows the height versus the start.";
+    else if (delta == LED_FIX_HP) msg = "LED shows the height versus the previous point.";
+    else if (delta == LED_FIX_CO2_ABS) msg = "LED shows CO2 only.";
+    else if (delta == LED_FIX_VOC_ABS) msg = "LED shows the VOC raw value only.";
+    else if (delta == LED_FIX_NOX_ABS) msg = "LED shows the NOx raw value only.";
+    else if (delta == LED_FIX_PM_ABS) msg = "LED shows PM2.5 only.";
+    else if (delta == LED_FIX_P_ABS) msg = "LED shows the pressure only.";
+    else if (delta == LED_FIX_T_ABS) msg = "LED shows the temperature only.";
+    else if (delta == LED_FIX_RH_ABS) msg = "LED shows the humidity only.";
     buildAction(true, msg);
     sendJson(client);
     return;
@@ -2858,31 +2876,59 @@ static void serviceLedDelta() {
   char next[12];
   copyMsg(next, sizeof next, "----");
   uint8_t mode = persist.reserved[1];
-  if (refMark.on && mode == LED_FIX_VOC) {
-    if (refMark.hasVoc && sgp.present && sgp.have && sgp.condLeft == 0)
+  bool cleaning = sps.cleanUntil && (int32_t)(millis() - sps.cleanUntil) < 0;
+  if (mode == LED_FIX_VOC) {
+    if (refMark.on && refMark.hasVoc && sgp.present && sgp.have && sgp.condLeft == 0)
       snprintf(next, sizeof next, "%ld", (long)sgp.voc - (long)refMark.voc);
-  } else if (refMark.on && mode == LED_FIX_CO2) {
-    if (refMark.hasCo2 && scd.present && scd.have)
+  } else if (mode == LED_FIX_CO2) {
+    if (refMark.on && refMark.hasCo2 && scd.present && scd.have)
       snprintf(next, sizeof next, "%ld", (long)scd.co2 - (long)refMark.co2);
-  } else if (refMark.on && mode == LED_FIX_NOX) {
-    if (refMark.hasNox && sgp.present && sgp.haveNox && sgp.condLeft == 0)
+  } else if (mode == LED_FIX_NOX) {
+    if (refMark.on && refMark.hasNox && sgp.present && sgp.haveNox && sgp.condLeft == 0)
       snprintf(next, sizeof next, "%ld", (long)sgp.nox - (long)refMark.nox);
-  } else if (refMark.on && mode == LED_FIX_PM) {
-    bool cleaning = sps.cleanUntil && (int32_t)(millis() - sps.cleanUntil) < 0;
-    if (refMark.hasPm && sps.present && sps.have && !cleaning)
+  } else if (mode == LED_FIX_PM) {
+    if (refMark.on && refMark.hasPm && sps.present && sps.have && !cleaning)
       ledPutDelta(next, sizeof next, sps.smooth[1] - refMark.pm, fabsf(sps.smooth[1] - refMark.pm) >= 100.f ? 0 : 1);
-  } else if (refMark.on && mode == LED_FIX_P) {
-    if (refMark.hasP && bmp.present && bmp.have)
+  } else if (mode == LED_FIX_P) {
+    if (refMark.on && refMark.hasP && bmp.present && bmp.have)
       snprintf(next, sizeof next, "%ld", (long)lroundf(bmp.pPa - refMark.pPa));
-  } else if (refMark.on && (mode == LED_FIX_T || mode == LED_FIX_RH)) {
+  } else if (mode == LED_FIX_T || mode == LED_FIX_RH) {
     float tc = 0, rh = 0;
     bool haveRh = false;
     uint8_t from = 0;
-    if (benchClimate(&tc, &rh, &haveRh, &from)) {
+    if (refMark.on && benchClimate(&tc, &rh, &haveRh, &from)) {
       if (mode == LED_FIX_T && refMark.hasT && refMark.tFrom == from)
         ledPutDelta(next, sizeof next, tc - refMark.tC, 1);
       if (mode == LED_FIX_RH && refMark.hasRh && haveRh && refMark.rhFrom == from)
         ledPutDelta(next, sizeof next, rh - refMark.rh, 1);
+    }
+  } else if (mode == LED_FIX_HS || mode == LED_FIX_HP) {
+    if (bmp.present && bmp.have && pointN > 0) {
+      float liveT = bmp.tc;
+      const char *src = "BMP581";
+      chooseTemp(&liveT, &src);
+      float d = 0;
+      const AltPoint *from = mode == LED_FIX_HS ? &points[0] : &points[pointN - 1];
+      if (heightDelta(from->pPa, from->tC, bmp.pPa, liveT, &d)) ledPutDelta(next, sizeof next, d, 2);
+    }
+  } else if (mode == LED_FIX_CO2_ABS) {
+    if (scd.present && scd.have) snprintf(next, sizeof next, "%u", scd.co2);
+  } else if (mode == LED_FIX_VOC_ABS) {
+    if (sgp.present && sgp.have && sgp.condLeft == 0) snprintf(next, sizeof next, "%u", sgp.voc);
+  } else if (mode == LED_FIX_NOX_ABS) {
+    if (sgp.present && sgp.haveNox && sgp.condLeft == 0) snprintf(next, sizeof next, "%u", sgp.nox);
+  } else if (mode == LED_FIX_PM_ABS) {
+    if (sps.present && sps.have && !cleaning)
+      ledPutDelta(next, sizeof next, sps.smooth[1], sps.smooth[1] >= 100.f ? 0 : 1);
+  } else if (mode == LED_FIX_P_ABS) {
+    if (bmp.present && bmp.have) ledPutDelta(next, sizeof next, bmp.pPa / 100.0f, 1);
+  } else if (mode == LED_FIX_T_ABS || mode == LED_FIX_RH_ABS) {
+    float tc = 0, rh = 0;
+    bool haveRh = false;
+    uint8_t from = 0;
+    if (benchClimate(&tc, &rh, &haveRh, &from)) {
+      if (mode == LED_FIX_T_ABS) ledPutDelta(next, sizeof next, tc, 1);
+      if (mode == LED_FIX_RH_ABS && haveRh) ledPutDelta(next, sizeof next, rh, 1);
     }
   }
   if (!ledForce && ledPhase == 9 && strcmp(next, ledSnap) == 0) return;

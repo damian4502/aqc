@@ -101,15 +101,30 @@ footer { color:var(--muted); font-size:12px; margin-top:18px; }
   <form id="formLed">
     <label>Fixed number<select id="ledDelta">
       <option value="0">Off — scroll the fields below</option>
-      <option value="2">CO2 delta only</option>
-      <option value="1">VOC delta only</option>
-      <option value="3">NOx delta only</option>
-      <option value="4">PM2.5 delta only</option>
-      <option value="5">Pressure delta only</option>
-      <option value="6">Temperature delta only</option>
-      <option value="7">Humidity delta only</option>
+      <optgroup label="Change since mark">
+        <option value="2">CO2 delta</option>
+        <option value="1">VOC delta</option>
+        <option value="3">NOx delta</option>
+        <option value="4">PM2.5 delta</option>
+        <option value="5">Pressure delta, Pa</option>
+        <option value="6">Temperature delta</option>
+        <option value="7">Humidity delta</option>
+      </optgroup>
+      <optgroup label="Height">
+        <option value="8">Height vs start, m</option>
+        <option value="9">Height vs previous, m</option>
+      </optgroup>
+      <optgroup label="Absolute value">
+        <option value="10">CO2</option>
+        <option value="11">VOC raw</option>
+        <option value="12">NOx raw</option>
+        <option value="13">PM2.5</option>
+        <option value="14">Pressure, hPa</option>
+        <option value="15">Temperature</option>
+        <option value="16">Humidity</option>
+      </optgroup>
     </select></label>
-    <p class="note">After Mark reference, the matrix shows only that live change: one static number, updated on every sample. No label, no unit, no scrolling. Positive means this air is higher than the mark. Pressure is the change in pascals. A bar means there is no delta yet. Off returns to the scrolling fields.</p>
+    <p class="note">One static number, updated on every sample. No label, no unit, no scrolling. A change needs Mark reference. Positive means higher than the mark, and the pressure change is in pascals. Height uses the same formula as the survey and needs at least one stored point. An absolute value needs no mark: CO2 in ppm, VOC and NOx raw, PM2.5 in µg/m³, pressure in hPa, temperature in °C, humidity in %. A bar means that reading is not available yet.</p>
     <div id="ledFields">
       <label class="chk"><input id="ledCo2" type="checkbox"> CO2</label>
       <label class="chk"><input id="ledVoc" type="checkbox"> VOC raw</label>
@@ -406,7 +421,7 @@ function render(j){
     $('ledP').checked = !!(m & 16);
     $('ledTh').checked = !!(m & 32);
     const mode = Number(j.led.delta);
-    $('ledDelta').value = (mode >= 1 && mode <= 7) ? String(mode) : '0';
+    $('ledDelta').value = (mode >= 1 && mode <= 16) ? String(mode) : '0';
     ledDeltaUi();
   });
   $('cardScd').hidden = !scd; $('cardBmp').hidden = !bmp; $('cardSht').hidden = !sht;
