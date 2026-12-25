@@ -85,6 +85,23 @@ footer { color:var(--muted); font-size:12px; margin-top:18px; }
   <figure><figcaption>VOC raw, last 3 min</figcaption><canvas id="cVoc"></canvas></figure>
 </div>
 
+<section class="card" id="cardWifi">
+  <h2>House Wi-Fi</h2>
+  <p class="note">The Uno R4 radio does one network at a time. Joining the house turns off AQC-Bench, and the phone has to open the address the router gives the board. If the house network does not answer, AQC-Bench comes back by itself. The password stays on the Uno and is not shown again. A comma, a quote or a backslash cannot be used.</p>
+  <p class="note" id="wifiStat">Access point</p>
+  <form id="formWifi">
+    <label class="chk"><input id="wifiOn" type="checkbox"> Join the house network</label>
+    <div class="row">
+      <label>SSID<input id="wifiSsid" maxlength="32" autocomplete="off"></label>
+      <label>Password<input id="wifiPass" type="password" maxlength="63" autocomplete="new-password"></label>
+    </div>
+    <div class="row">
+      <button type="submit">Save Wi-Fi</button>
+      <button class="ghost" id="wifiForget" type="button">Forget</button>
+    </div>
+  </form>
+</section>
+
 <section class="card" id="refbox">
   <h2>Source reference</h2>
   <p class="note">Mark the current air, then walk. Deltas and peaks stay on this page until you clear them. SRAW is the unadapted sensor signal; the gas index recenters itself over hours.</p>
@@ -403,7 +420,7 @@ function draw(canvas, arr, color){
 function co2Class(v){ if (v == null) return ''; if (v < 800) return 'ok'; if (v < 1200) return 'warn'; return 'hot'; }
 
 function render(j){
-  $('sub').textContent = (j.ip || '192.168.4.1') + ' · up ' + Math.floor((j.ms || 0) / 1000) + ' s';
+  $('sub').textContent = (j.wifi && j.wifi.sta ? 'House ' : 'AP ') + (j.ip || '192.168.4.1') + ' · up ' + Math.floor((j.ms || 0) / 1000) + ' s';
   setBanner($('busy'), j.busy || '', false);
   if (j.msg) setBanner($('msg'), j.msg, false);
   const addrs = j.i2c || [];
@@ -411,6 +428,13 @@ function render(j){
     ? 'I2C ' + addrs.map(a => hex(a, 2) + (NAMES[a] ? ' ' + NAMES[a] : '')).join('   ')
     : 'I2C: no devices. Check wiring, then rescan.';
 
+  if (j.wifi) sync('wifi', j.wifi.seq, () => {
+    $('wifiSsid').value = j.wifi.ssid || '';
+    $('wifiOn').checked = !!j.wifi.on;
+    $('wifiStat').textContent = j.wifi.sta
+      ? ('On the house network at ' + (j.ip || '') + (j.wifi.ssid ? ('  ·  ' + j.wifi.ssid) : ''))
+      : ('Own access point ' + (j.wifi.ap || 'AQC-Bench') + ' at ' + (j.ip || '192.168.4.1') + (j.wifi.ssid ? ('  ·  saved ' + j.wifi.ssid) : ''));
+  });
   const scd = j.scd, bmp = j.bmp, sht = j.sht, sgp = j.sgp, sps = j.sps, ref = j.ref || {};
   if (j.led) sync('led', j.led.seq, () => {
     const m = Number(j.led.mask) || 0;
@@ -684,6 +708,17 @@ poll();
 $('rescan').onclick = () => api('/rescan');
 $('refMark').onclick = () => api('/ref/mark');
 $('refClear').onclick = () => api('/ref/clear');
+$('formWifi').onsubmit = async (e) => {
+  e.preventDefault();
+  const q = new URLSearchParams({
+    on: $('wifiOn').checked ? 1 : 0,
+    ssid: $('wifiSsid').value,
+    pass: $('wifiPass').value
+  });
+  const j = await api('/wifi/save?' + q.toString());
+  if (j && j.ok) $('wifiPass').value = '';
+};
+$('wifiForget').onclick = () => api('/wifi/forget');
 function ledDeltaUi(){
   const on = $('ledDelta').value !== '0';
   ['ledCo2','ledVoc','ledNox','ledPm','ledP','ledTh'].forEach(id => { $(id).disabled = on; });

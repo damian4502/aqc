@@ -37,7 +37,7 @@ The scrolling line, when that mode is off, is rebuilt at the end of each pass fr
 
 ## Wi-Fi
 
-The board creates its own access point. It does not join a home network.
+By default the board creates its own access point. It does not need a house network, so the bench still works away from home.
 
 | | |
 |---|---|
@@ -47,7 +47,9 @@ The board creates its own access point. It does not join a home network.
 
 Connect a phone or laptop to that network, then open `http://192.168.4.1/` (the serial line prints the address if it is different). There is no captive portal. Type the address yourself.
 
-If the access point never starts, update the UNO R4 WiFi firmware with the Arduino IDE **WiFi firmware updater**, then upload this sketch again. Change `AP_SSID`, `AP_PASS` and `AP_CHANNEL` at the top of `bench.cpp` if you want different credentials.
+The page can also join a house network. The Uno R4 radio does one network at a time, so **Join the house network** turns `AQC-Bench` off. The board then uses the address the router assigns, which is printed on the serial line at 115200. The name and password are stored in a separate EEPROM block and survive a restart. Leave the password blank to keep the one already stored. If the house network does not answer, or it drops for about 15 seconds, `AQC-Bench` comes back on its own. **Forget** erases the stored network. A comma, a double quote or a backslash cannot be stored: the board's Wi-Fi bridge misreads those characters.
+
+If the access point never starts, update the UNO R4 WiFi firmware with the Arduino IDE **WiFi firmware updater**, then upload this sketch again. Change `AP_SSID`, `AP_PASS` and `AP_CHANNEL` at the top of `bench.cpp` if you want different access-point credentials.
 
 ## Wiring
 

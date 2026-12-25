@@ -6,7 +6,9 @@
     live readings on the onboard 12x8 LED matrix. Settings that a sensor
     does not keep itself are stored in EEPROM.
 
-    Change AP_SSID / AP_PASS below if you want a different network.
+    Change AP_SSID / AP_PASS below if you want a different access point.
+    House Wi-Fi is optional and stored from the page. The radio does one
+    network at a time, so joining the house turns this access point off.
     I2C is 100 kHz because that is the maximum for the SCD41 and SPS30.
 */
 
@@ -195,6 +197,23 @@ static GasIndexAlgorithmParams noxAlg;
 static WiFiServer server(80);
 static char ipText[16] = "192.168.4.1";
 static bool apUp = false;
+static bool netSta = false;
+static uint8_t staMiss = 0;
+static uint8_t wifiApply = 0;
+static uint16_t wifiSeq = 1;
+
+static const uint32_t WIFI_MAGIC = 0x41515731ul;
+static const int WIFI_EEPROM = 256;
+
+struct WifiStore {
+  uint32_t magic;
+  uint16_t crc;
+  uint8_t on;
+  char ssid[33];
+  char pass[64];
+};
+
+static WifiStore wifiStore;
 
 static uint8_t i2cMap[16];
 static uint8_t i2cMapN = 0;
@@ -471,6 +490,30 @@ static void loadPersist() {
   got.crc = stored;
   persist = got;
   sanitizePersist();
+}
+
+static void saveWifi() {
+  wifiStore.magic = WIFI_MAGIC;
+  wifiStore.crc = 0;
+  wifiStore.ssid[32] = 0;
+  wifiStore.pass[63] = 0;
+  wifiStore.crc = crc16((const uint8_t *)&wifiStore, sizeof wifiStore);
+  EEPROM.put(WIFI_EEPROM, wifiStore);
+}
+
+static void loadWifi() {
+  memset(&wifiStore, 0, sizeof wifiStore);
+  WifiStore got;
+  EEPROM.get(WIFI_EEPROM, got);
+  if (got.magic != WIFI_MAGIC) return;
+  uint16_t stored = got.crc;
+  got.crc = 0;
+  got.ssid[32] = 0;
+  got.pass[63] = 0;
+  if (crc16((const uint8_t *)&got, sizeof got) != stored) return;
+  if (got.on > 1) return;
+  wifiStore = got;
+  wifiStore.crc = stored;
 }
 
 static void applyTuning() {
@@ -1388,6 +1431,35 @@ static bool qLong(const char *q, const char *key, long *out) {
   return true;
 }
 
+static bool qText(const char *q, const char *key, char *dst, size_t cap) {
+  const char *v = 0;
+  if (!dst || cap == 0) return false;
+  dst[0] = 0;
+  if (!qFind(q, key, &v)) return false;
+  size_t n = 0;
+  while (*v && *v != '&') {
+    char c = *v++;
+    if (c == '+') c = ' ';
+    else if (c == '%' && v[0] && v[1]) {
+      char h[3] = { v[0], v[1], 0 };
+      char *end = 0;
+      long b = strtol(h, &end, 16);
+      if (end == h + 2) {
+        c = (char)b;
+        v += 2;
+      }
+    }
+    if (n + 1 >= cap) return false;
+    dst[n++] = c;
+  }
+  dst[n] = 0;
+  return true;
+}
+
+static bool wifiCharOk(unsigned char c) {
+  return c >= 32 && c <= 126 && c != ',' && c != '"' && c != '\\';
+}
+
 static void rescanBus() {
   scanI2c();
   if (!i2cPing(SCD_ADDR)) {
@@ -1599,6 +1671,14 @@ static void buildLive() {
   jStr("ip", ipText);
   jStr("busy", busyMsg);
   jStr("msg", lastMsg);
+  jKeyObj("wifi");
+  jInt("seq", wifiSeq);
+  jInt("on", wifiStore.on ? 1 : 0);
+  jInt("sta", netSta ? 1 : 0);
+  jStr("ssid", wifiStore.ssid);
+  jInt("hasPass", wifiStore.pass[0] ? 1 : 0);
+  jStr("ap", AP_SSID);
+  jEndObj();
   jKeyArr("i2c");
   for (uint8_t i = 0; i < i2cMapN; i++) {
     char b[8];
@@ -2040,6 +2120,80 @@ static void handlePath(WiFiClient &client, const char *path, const char *q) {
     return;
   }
 
+  if (strcmp(path, "/wifi/forget") == 0) {
+    memset(&wifiStore, 0, sizeof wifiStore);
+    saveWifi();
+    bump(&wifiSeq);
+    wifiApply = 2;
+    buildAction(true, "House Wi-Fi forgotten. The access point AQC-Bench is coming back.");
+    sendJson(client);
+    return;
+  }
+  if (strcmp(path, "/wifi/save") == 0) {
+    long on = 0;
+    char ssid[40];
+    char pass[80];
+    if (!qLong(q, "on", &on) || !qText(q, "ssid", ssid, sizeof ssid) || !qText(q, "pass", pass, sizeof pass)) {
+      buildAction(false, "Missing Wi-Fi settings.");
+      sendJson(client);
+      return;
+    }
+    if (on != 0 && on != 1) {
+      buildAction(false, "Unknown Wi-Fi mode.");
+      sendJson(client);
+      return;
+    }
+    if (strlen(ssid) > 32) {
+      buildAction(false, "SSID is longer than 32 characters.");
+      sendJson(client);
+      return;
+    }
+    for (const char *p = ssid; *p; p++) {
+      if (!wifiCharOk((unsigned char)*p)) {
+        buildAction(false, "SSID uses a character the Uno R4 Wi-Fi bridge cannot send.");
+        sendJson(client);
+        return;
+      }
+    }
+    for (const char *p = pass; *p; p++) {
+      if (!wifiCharOk((unsigned char)*p)) {
+        buildAction(false, "Password cannot contain a comma, quote or backslash on this board.");
+        sendJson(client);
+        return;
+      }
+    }
+    if (pass[0] && (strlen(pass) < 8 || strlen(pass) > 63)) {
+      buildAction(false, "Password must be 8 to 63 characters.");
+      sendJson(client);
+      return;
+    }
+    if (on && !ssid[0]) {
+      buildAction(false, "SSID is required to join the house network.");
+      sendJson(client);
+      return;
+    }
+    if (on && !pass[0] && (strcmp(ssid, wifiStore.ssid) != 0 || !wifiStore.pass[0])) {
+      buildAction(false, "Password is required. Leave it blank only to keep the saved one.");
+      sendJson(client);
+      return;
+    }
+    bool keepPass = !pass[0];
+    char kept[64];
+    copyMsg(kept, sizeof kept, wifiStore.pass);
+    memset(&wifiStore, 0, sizeof wifiStore);
+    wifiStore.on = (uint8_t)on;
+    copyMsg(wifiStore.ssid, sizeof wifiStore.ssid, ssid);
+    if (keepPass) copyMsg(wifiStore.pass, sizeof wifiStore.pass, kept);
+    else copyMsg(wifiStore.pass, sizeof wifiStore.pass, pass);
+    saveWifi();
+    bump(&wifiSeq);
+    wifiApply = on ? 1 : 2;
+    buildAction(true, on
+      ? "Joining the house network. This access point will drop. If the join fails, AQC-Bench returns."
+      : "House network off. The access point AQC-Bench is coming back.");
+    sendJson(client);
+    return;
+  }
   if (strcmp(path, "/rescan") == 0) {
     rescanBus();
     char msg[80];
@@ -2528,7 +2682,7 @@ static void handleHttp() {
   WiFiClient client = server.available();
   if (!client) return;
   client.setTimeout(50);
-  char line[220];
+  char line[512];
   if (!readRequest(client, line, sizeof line)) {
     client.stop();
     return;
@@ -2563,6 +2717,8 @@ static void refreshIp() {
 
 static bool startAp() {
   uint8_t st = WiFi.beginAP(AP_SSID, AP_PASS, AP_CHANNEL);
+  netSta = false;
+  staMiss = 0;
   refreshIp();
   if (st == WL_AP_LISTENING || st == WL_AP_CONNECTED) {
     server.begin();
@@ -2573,10 +2729,59 @@ static bool startAp() {
   return false;
 }
 
-static void serviceAp() {
+static bool joinHouse() {
+  if (!wifiStore.on || !wifiStore.ssid[0]) return false;
+  WiFi.disconnect();
+  delay(20);
+  int st = WiFi.begin(wifiStore.ssid, wifiStore.pass);
+  if (st != WL_CONNECTED) {
+    netSta = false;
+    return false;
+  }
+  netSta = true;
+  staMiss = 0;
+  apUp = false;
+  refreshIp();
+  server.begin();
+  Serial.print("House ");
+  Serial.print(wifiStore.ssid);
+  Serial.print("  http://");
+  Serial.println(ipText);
+  return true;
+}
+
+static void serviceNet() {
+  if (wifiApply == 1) {
+    wifiApply = 0;
+    if (!joinHouse()) {
+      startAp();
+      copyMsg(lastMsg, sizeof lastMsg, "House Wi-Fi did not connect. Access point AQC-Bench is back.");
+    } else {
+      copyMsg(lastMsg, sizeof lastMsg, "Joined the house network.");
+    }
+    return;
+  }
+  if (wifiApply == 2) {
+    wifiApply = 0;
+    if (!startAp()) copyMsg(lastMsg, sizeof lastMsg, "Access point failed to start.");
+    return;
+  }
   uint32_t now = millis();
   if ((uint32_t)(now - apCheckAt) < 5000) return;
   apCheckAt = now;
+  if (netSta) {
+    if (WiFi.status() == WL_CONNECTED) {
+      staMiss = 0;
+      refreshIp();
+      return;
+    }
+    if (++staMiss < 3) return;
+    staMiss = 0;
+    netSta = false;
+    startAp();
+    copyMsg(lastMsg, sizeof lastMsg, "House Wi-Fi dropped. Access point AQC-Bench is back.");
+    return;
+  }
   uint8_t st = WiFi.status();
   if (st == WL_AP_LISTENING || st == WL_AP_CONNECTED) {
     apUp = true;
@@ -3105,6 +3310,7 @@ void benchSetup() {
   copyMsg(lastMsg, sizeof lastMsg, "Ready");
 
   loadPersist();
+  loadWifi();
   GasIndexAlgorithm_init(&vocAlg, GasIndexAlgorithm_ALGORITHM_TYPE_VOC);
   GasIndexAlgorithm_init(&noxAlg, GasIndexAlgorithm_ALGORITHM_TYPE_NOX);
   applyTuning();
@@ -3124,15 +3330,23 @@ void benchSetup() {
   scanI2c();
 
   Serial.println("AQC Sensor Bench");
-  Serial.print("AP ");
-  Serial.print(AP_SSID);
-  Serial.print("  password ");
-  Serial.println(AP_PASS);
-  if (!startAp()) {
-    Serial.println("Access point failed. Update the Uno R4 WiFi firmware and try again.");
+  if (wifiStore.on && wifiStore.ssid[0] && joinHouse()) {
+    Serial.println("Access point is off while the house network is up.");
   } else {
-    Serial.print("Open http://");
-    Serial.println(ipText);
+    Serial.print("AP ");
+    Serial.print(AP_SSID);
+    Serial.print("  password ");
+    Serial.println(AP_PASS);
+    if (!startAp()) {
+      Serial.println("Access point failed. Update the Uno R4 WiFi firmware and try again.");
+    } else {
+      Serial.print("Open http://");
+      Serial.println(ipText);
+      if (wifiStore.on) {
+        Serial.println("House Wi-Fi did not connect. Access point is up instead.");
+        copyMsg(lastMsg, sizeof lastMsg, "House Wi-Fi did not connect. Access point AQC-Bench is back.");
+      }
+    }
   }
   Serial.print("Detected:");
   if (scd.present) Serial.print(" SCD41");
@@ -3162,7 +3376,7 @@ void benchSetup() {
 }
 
 void benchLoop() {
-  serviceAp();
+  serviceNet();
   handleHttp();
   if (job != JOB_NONE) serviceJob();
   uint32_t now = millis();
