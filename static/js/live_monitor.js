@@ -159,6 +159,11 @@
         }
         if (node.t === "fn") {
             const args = (node.a || []).map(function (arg) { return evalNode(arg, roomId, stack); });
+            if (node.n === "avg") {
+                const present = args.filter(function (value) { return Number.isFinite(value); });
+                if (!present.length) return null;
+                return present.reduce(function (sum, value) { return sum + value; }, 0) / present.length;
+            }
             if (!args.length || args.some(function (value) { return !Number.isFinite(value); })) return null;
             if (node.n === "min") return Math.min.apply(null, args);
             if (node.n === "max") return Math.max.apply(null, args);

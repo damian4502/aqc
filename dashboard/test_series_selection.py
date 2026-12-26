@@ -303,17 +303,18 @@ class FormulaTextTests(SimpleTestCase):
             "Δ",
         )
 
-        index = pd.date_range("2026-01-01", periods=2, freq="h")
-        kitchen = pd.Series([400.0, None], index=index)
-        bath = pd.Series([430.0, 470.0], index=index)
-        utility = pd.Series([460.0, 450.0], index=index)
+        index = pd.date_range("2026-01-01", periods=3, freq="h")
+        kitchen = pd.Series([400.0], index=index[:1])
+        bath = pd.Series([430.0, 470.0], index=index[:2])
+        utility = pd.Series([460.0, 450.0, None], index=index)
 
         def lookup(room, param):
             return {1: kitchen, 2: bath, 3: utility}[room]
 
         values = evaluate_formula(node, lookup)
         self.assertEqual(float(values.iloc[0]), (400 + 430 + 460) / 3)
-        self.assertTrue(pd.isna(values.iloc[1]))
+        self.assertEqual(float(values.iloc[1]), (470 + 450) / 2)
+        self.assertTrue(pd.isna(values.iloc[2]))
         lowest = evaluate_formula(
             parse_formula_text("min(Kuhinja/CO2, Kopalnica/CO2, 410)", ROOMS, PARAMS),
             lookup,

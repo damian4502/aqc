@@ -1132,11 +1132,14 @@ def _psychrometric(name, temp_c, rh_percent):
 def _apply_fn(name, values):
     """Pointwise ``min``, ``max``, ``avg``, ``range``, ``ah``, ``avp``, ``dew``, ``mr``, ``lt``, or ``hdp``.
 
-    A missing value stays missing. ``range`` is the highest minus the lowest.
-    ``lt(a, b)`` is 1 when ``b`` is strictly greater than ``a``, otherwise 0.
-    ``ah`` and ``avp`` take temperature in °C, then relative humidity in percent.
-    ``dew`` uses the same two arguments and returns °C. ``mr`` also takes
-    pressure in Pa or hPa and returns g/kg. ``hdp`` takes both rooms and a height in meters.
+    A missing value stays missing for every function except ``avg``. ``avg``
+    ignores inputs that have no measurement at that time and uses the rest.
+    If every input is missing, ``avg`` stays missing. ``range`` is the highest
+    minus the lowest. ``lt(a, b)`` is 1 when ``b`` is strictly greater than
+    ``a``, otherwise 0. ``ah`` and ``avp`` take temperature in °C, then relative
+    humidity in percent. ``dew`` uses the same two arguments and returns °C.
+    ``mr`` also takes pressure in Pa or hPa and returns g/kg. ``hdp`` takes
+    both rooms and a height in meters.
     """
     import pandas as pd
 
@@ -1240,7 +1243,7 @@ def _apply_fn(name, values):
     elif name == "range":
         result = frame.max(axis=1, skipna=False) - frame.min(axis=1, skipna=False)
     else:
-        result = frame.mean(axis=1, skipna=False)
+        result = frame.mean(axis=1, skipna=True)
     numeric = pd.to_numeric(result, errors="coerce")
     return numeric.where(numeric.abs() < float("inf"))
 
