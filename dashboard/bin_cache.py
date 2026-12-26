@@ -1484,24 +1484,58 @@ def load_resampled_pairs(
 
 
 def distinct_measurement_pairs(start=None, end=None, room_id=None, parameter_id=None, all_data=False):
-    """Cheap (room, parameter) pairs that actually have rows in the window."""
-    from measurements.models import Measurement
+    """(room, parameter) pairs with at least one sample in the window.
 
-    query = Measurement.objects.all()
+    A DISTINCT over the window reads every sample. This probes the unique
+    (sensor, parameter, timestamp) index and stops at the first hit, once per
+    sensor. Calculated parameters are skipped unless one is requested by id:
+    they are not stored as measurements.
+    """
+    from django.db import connection
+    from measurements.models import Measurement
+    from parameters.models import Parameter
+    from sensors.models import Sensor
+
+    sensor_table = Sensor._meta.db_table
+    parameter_table = Parameter._meta.db_table
+    measurement_table = Measurement._meta.db_table
+    filters = []
+    params = []
     if room_id is not None:
-        query = query.filter(sensor__room_id=room_id)
+        filters.append("s.room_id = %s")
+        params.append(int(room_id))
     if parameter_id is not None:
-        query = query.filter(parameter_id=parameter_id)
+        filters.append("p.id = %s")
+        params.append(int(parameter_id))
+    else:
+        filters.append("(p.formula IS NULL OR TRIM(p.formula) = '')")
+    sample = ["m.sensor_id = s.id", "m.parameter_id = p.id"]
     if not all_data:
         if start is not None:
-            query = query.filter(timestamp__gte=start)
+            sample.append("m.timestamp >= %s")
+            params.append(start)
         if end is not None:
-            query = query.filter(timestamp__lte=end)
-    # Drop Measurement.ordering (timestamp). Otherwise DISTINCT keeps one row
-    # per timestamp and the same room is plotted twice, once as "Name (id:id)".
-    return list(
-        query.order_by().values_list("sensor__room_id", "parameter_id").distinct()
-    )
+            sample.append("m.timestamp <= %s")
+            params.append(end)
+    where_sql = " AND ".join(filters) if filters else "TRUE"
+    sql = f"""
+        SELECT DISTINCT s.room_id, p.id
+        FROM {sensor_table} s
+        CROSS JOIN {parameter_table} p
+        WHERE {where_sql}
+          AND (
+            SELECT m.id
+            FROM {measurement_table} m
+            WHERE {" AND ".join(sample)}
+            LIMIT 1
+          ) IS NOT NULL
+        ORDER BY s.room_id, p.id
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        rows = cursor.fetchall()
+    return [(int(room), int(parameter)) for room, parameter in rows if room is not None and parameter is not None]
+
 
 
 def present_measurement_pairs(pairs, start=None, end=None, all_data=False):
