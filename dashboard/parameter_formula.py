@@ -181,7 +181,7 @@ def validate_parameter_formula(text, rooms, parameters, formulas, parameter_id, 
     return text
 
 
-def _make_evaluator(keyed, formulas, rooms, parameters, tolerance=None, groups=None):
+def _make_evaluator(keyed, formulas, rooms, parameters, tolerance=None, groups=None, gaps=None):
     """``ensure(parameter_id, room_id)`` for one request.
 
     A global formula is cached by parameter id and ignores the room.
@@ -205,26 +205,24 @@ def _make_evaluator(keyed, formulas, rooms, parameters, tolerance=None, groups=N
             )
         return parsed[param_id]
 
-    def measured(room_id, param_id):
-        if room_id == "x" or keyed is None or getattr(keyed, "empty", True):
+    def measured(room_id, param_id, observed=False):
+        source = gaps if observed and gaps is not None else keyed
+        if room_id == "x" or source is None or getattr(source, "empty", True):
             return pd.Series(dtype="float64")
         key = pair_key(room_id, param_id)
-        if key not in keyed.columns:
+        if key not in source.columns:
             return pd.Series(dtype="float64")
-        return keyed[key]
+        return source[key]
 
-    def get_series(room_id, param_id):
-        return ensure(param_id, room_id)
-
-    def ensure(param_id, room_id):
+    def ensure(param_id, room_id, observed=False):
         param_id = int(param_id)
         text = str(formulas.get(param_id) or "").strip()
         if not text:
-            return measured(room_id, param_id)
+            return measured(room_id, param_id, observed=observed)
         bound = formula_is_room_bound(text)
         if bound and room_id is None:
             return pd.Series(dtype="float64")
-        cache_key = (param_id, int(room_id) if bound else None)
+        cache_key = (param_id, int(room_id) if bound else None, bool(observed))
         if cache_key in cache:
             return cache[cache_key]
         if param_id in stack:
@@ -234,7 +232,12 @@ def _make_evaluator(keyed, formulas, rooms, parameters, tolerance=None, groups=N
             node = node_for(param_id)
             if bound:
                 node = bind_room(node, room_id)
-            series = evaluate_formula(node, get_series, tolerance=tolerance)
+            series = evaluate_formula(
+                node,
+                lambda room_id, param_id, observed=observed: ensure(param_id, room_id, observed=observed),
+                tolerance=tolerance,
+                get_observed=lambda room_id, param_id: ensure(param_id, room_id, observed=True),
+            )
         finally:
             stack.pop()
         if series is None:
@@ -272,6 +275,7 @@ def apply_calculations(
     parameters,
     tolerance=None,
     groups=None,
+    gaps=None,
 ):
     """Evaluate global formulas and write per-room formulas onto ``keyed``.
 
@@ -283,7 +287,7 @@ def apply_calculations(
     if keyed is None:
         keyed = pd.DataFrame()
     formulas = formulas or {}
-    ensure = _make_evaluator(keyed, formulas, rooms, parameters, tolerance=tolerance, groups=groups)
+    ensure = _make_evaluator(keyed, formulas, rooms, parameters, tolerance=tolerance, groups=groups, gaps=gaps)
     calculated = {}
     for parameter_id in calculated_ids or []:
         parameter_id = int(parameter_id)
@@ -394,10 +398,10 @@ def load_keyed_with_calculations(
     clock.meta["pairs"] = len(load_pairs)
     clock.meta["calculated"] = len(list(calculated_ids or []))
     if not load_pairs:
-        keyed, raw_means = pd.DataFrame(), {}
+        keyed, raw_means, gaps = pd.DataFrame(), {}, pd.DataFrame()
     else:
         with clock.time("load"):
-            keyed, raw_means = load_resampled_pairs(
+            keyed, raw_means, gaps = load_resampled_pairs(
                 load_pairs,
                 start,
                 end,
@@ -406,6 +410,7 @@ def load_keyed_with_calculations(
                 spike_factor=spike_factor,
                 spike_ceiling=spike_ceiling,
                 now=now,
+                include_unfilled=True,
             )
     with clock.time("calc"):
         keyed, calculated = apply_calculations(
@@ -417,6 +422,7 @@ def load_keyed_with_calculations(
             parameters,
             groups=groups,
             tolerance=tolerance,
+            gaps=gaps,
         )
     clock.meta["series"] = 0 if not calculated else len(calculated)
     clock.emit()

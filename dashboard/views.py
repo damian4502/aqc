@@ -651,6 +651,21 @@ def interval_file_label(interval_minutes):
     return f"{int(interval_minutes)}min"
 
 
+def apply_fill(resampled, fill_method):
+    """Fill missing bins. ``ffill`` does not invent values before the first sample."""
+    if resampled is None or getattr(resampled, "empty", True):
+        return resampled
+    if fill_method == "ffill":
+        return resampled.ffill()
+    if fill_method == "bfill":
+        return resampled.bfill()
+    if fill_method == "interpolate":
+        return resampled.interpolate(method="linear")
+    if fill_method == "zero":
+        return resampled.fillna(0)
+    return resampled
+
+
 def resample_measurements(df, interval_minutes=15, fill_method='ffill', ignore_spikes=False, spike_factor=None, spike_ceiling=None):
     """Resample measurements and optionally remove outliers using IQR method.
 
@@ -719,14 +734,7 @@ def resample_measurements(df, interval_minutes=15, fill_method='ffill', ignore_s
     # Fill missing bins only when the series was resampled. Raw mode keeps
     # gaps so the chart does not invent values between real samples.
     if interval_minutes > 0:
-        if fill_method == 'ffill':
-            resampled = resampled.ffill()
-        elif fill_method == 'bfill':
-            resampled = resampled.bfill()
-        elif fill_method == 'interpolate':
-            resampled = resampled.interpolate(method='linear')
-        elif fill_method == 'zero':
-            resampled = resampled.fillna(0)
+        resampled = apply_fill(resampled, fill_method)
 
     return resampled
 

@@ -897,13 +897,14 @@ def _parse_expression_tokens(tokens):
     return node
 
 
-def evaluate_formula(node, get_series, tolerance=None):
+def evaluate_formula(node, get_series, tolerance=None, get_observed=None):
     """Evaluate an expression tree.
 
-    ``get_series(room_id, parameter_id)`` returns a Series. Without
-    ``tolerance``, operations use the shared index. With a pandas offset
-    such as ``"2min"``, every series is matched to the nearest sample of
-    the first series. Division by zero becomes NaN.
+    ``get_series(room_id, parameter_id)`` returns a Series. ``get_observed``
+    returns the same series with only real samples, so ``avg`` can ignore a
+    sensor that has stopped. Without ``tolerance``, operations use the shared
+    index. With a pandas offset such as ``"2min"``, samples are matched to
+    the nearest timestamp of any input. Division by zero becomes NaN.
     """
     import pandas as pd
 
@@ -911,44 +912,56 @@ def evaluate_formula(node, get_series, tolerance=None):
     if not pairs:
         return pd.Series(dtype="float64")
     loaded = {}
+    observed = {}
     for room_id, param_id in pairs:
         series = get_series(room_id, param_id)
         if series is None:
             return pd.Series(dtype="float64")
         loaded[(room_id, param_id)] = pd.to_numeric(series, errors="coerce")
+        if get_observed is not None:
+            raw = get_observed(room_id, param_id)
+            if raw is None:
+                raw = series
+            observed[(room_id, param_id)] = pd.to_numeric(raw, errors="coerce")
 
-    def eval_in(environment):
-        def value(current):
+    def eval_in(environment, observed_environment):
+        def value(current, use_observed=False):
             if is_constant(current):
                 return float(current[1])
             if _is_series(current) or _is_x_series(current):
-                return environment[current]
+                source = observed_environment if use_observed and observed_environment else environment
+                return source[current]
             if _is_op(current):
-                return _apply_op(value(current[2]), value(current[3]), current[1])
+                return _apply_op(
+                    value(current[2], use_observed),
+                    value(current[3], use_observed),
+                    current[1],
+                )
             if _is_fn(current):
-                return _apply_fn(current[1], [value(arg) for arg in current[2]])
+                child_observed = use_observed or current[1] == "avg"
+                return _apply_fn(current[1], [value(arg, child_observed) for arg in current[2]])
             return pd.Series(dtype="float64")
 
         return value(node)
 
     if not tolerance:
-        result = eval_in(loaded)
+        result = eval_in(loaded, observed or None)
         if not isinstance(result, pd.Series):
             return pd.Series(dtype="float64")
         return result
 
-    base = loaded[pairs[0]].dropna().sort_index()
-    if base.empty:
+    source = observed or loaded
+    clock = _coverage_clock([source[pair].dropna().index for pair in pairs], tolerance)
+    if len(clock) == 0:
         return pd.Series(dtype="float64")
-    aligned = {pairs[0]: base}
-    for pair in pairs[1:]:
-        aligned[pair] = _nearest_values(base, loaded[pair], tolerance)
-    frame = pd.concat([aligned[pair] for pair in pairs], axis=1)
-    frame = frame.dropna()
-    if frame.empty:
-        return pd.Series(dtype="float64")
-    environment = {pair: frame.iloc[:, index] for index, pair in enumerate(pairs)}
-    result = eval_in(environment)
+    clock_series = pd.Series(0.0, index=clock)
+    aligned = {pair: _nearest_values(clock_series, loaded[pair], tolerance) for pair in pairs}
+    aligned_observed = None
+    if observed:
+        aligned_observed = {
+            pair: _nearest_values(clock_series, observed[pair], tolerance) for pair in pairs
+        }
+    result = eval_in(aligned, aligned_observed)
     if not isinstance(result, pd.Series):
         return pd.Series(dtype="float64")
     return result.dropna()
@@ -1133,9 +1146,9 @@ def _apply_fn(name, values):
     """Pointwise ``min``, ``max``, ``avg``, ``range``, ``ah``, ``avp``, ``dew``, ``mr``, ``lt``, or ``hdp``.
 
     A missing value stays missing for every function except ``avg``. ``avg``
-    ignores inputs that have no measurement at that time and uses the rest.
-    If every input is missing, ``avg`` stays missing. ``range`` is the highest
-    minus the lowest. ``lt(a, b)`` is 1 when ``b`` is strictly greater than
+    ignores inputs that have no measurement at that time, including a gap
+    after a sensor has stopped, and uses the rest. If every input is missing,
+    ``avg`` stays missing. ``range`` is the highest minus the lowest. ``lt(a, b)`` is 1 when ``b`` is strictly greater than
     ``a``, otherwise 0. ``ah`` and ``avp`` take temperature in °C, then relative
     humidity in percent. ``dew`` uses the same two arguments and returns °C.
     ``mr`` also takes pressure in Pa or hPa and returns g/kg. ``hdp`` takes
@@ -1266,6 +1279,32 @@ def _nearest_values(base, other, tolerance):
         tolerance=pd.Timedelta(tolerance),
     )
     return pd.Series(merged["value"].to_numpy(), index=pd.DatetimeIndex(base.index))
+
+
+def _coverage_clock(indexes, tolerance):
+    """Timestamps to evaluate, without a second point inside ``tolerance``.
+
+    Starts from the first series. A later series adds a timestamp only when
+    none of the series already on the clock has a sample within ``tolerance``,
+    so a sensor that has stopped does not erase the others.
+    """
+    import pandas as pd
+
+    clock = pd.DatetimeIndex([])
+    for index in indexes:
+        index = pd.DatetimeIndex(pd.to_datetime(index)).dropna().sort_values().unique()
+        if len(index) == 0:
+            continue
+        if len(clock) == 0:
+            clock = pd.DatetimeIndex(index)
+            continue
+        probe = pd.Series(1.0, index=pd.DatetimeIndex(index))
+        base = pd.Series(1.0, index=clock)
+        matched = _nearest_values(probe, base, tolerance)
+        missing = matched[matched.isna()].index
+        if len(missing):
+            clock = clock.union(pd.DatetimeIndex(missing))
+    return pd.DatetimeIndex(clock).sort_values()
 
 
 def combine_aligned(parts, ops, tolerance=None):

@@ -328,6 +328,40 @@ class FormulaTextTests(SimpleTestCase):
         with self.assertRaises(FormulaError):
             parse_formula_text("avg(Kuhinja/CO2,)", ROOMS, PARAMS)
 
+    def test_avg_ignores_a_sensor_that_stops(self):
+        index = pd.date_range("2026-01-01", periods=3, freq="h")
+        kitchen_gap = pd.Series([400.0, None, 420.0], index=index)
+        kitchen_filled = kitchen_gap.ffill()
+        bath = pd.Series([430.0, 470.0, 410.0], index=index)
+        node = parse_formula_text("avg(Kuhinja/CO2, Kopalnica/CO2)", ROOMS, PARAMS)
+
+        def lookup(room, param):
+            return {1: kitchen_filled, 2: bath}[room]
+
+        def observed(room, param):
+            return {1: kitchen_gap, 2: bath}[room]
+
+        values = evaluate_formula(node, lookup, get_observed=observed)
+        self.assertEqual(float(values.iloc[0]), (400 + 430) / 2)
+        self.assertEqual(float(values.iloc[1]), 470.0)
+        self.assertEqual(float(values.iloc[2]), (420 + 410) / 2)
+
+        stopped = pd.Series(
+            [10.0, 11.0],
+            index=pd.to_datetime(["2026-01-01 10:00", "2026-01-01 10:05"]),
+        )
+        still = pd.Series(
+            [20.0, 21.0, 22.0],
+            index=pd.to_datetime(["2026-01-01 10:00", "2026-01-01 10:05", "2026-01-01 10:10"]),
+        )
+
+        def raw(room, param):
+            return {1: stopped, 2: still}[room]
+
+        paired = evaluate_formula(node, raw, tolerance="2min")
+        self.assertEqual(float(paired.loc[pd.Timestamp("2026-01-01 10:00")]), 15.0)
+        self.assertEqual(float(paired.loc[pd.Timestamp("2026-01-01 10:10")]), 22.0)
+
     def test_range_is_highest_minus_lowest(self):
         text = "range(Kuhinja/CO2, Kopalnica/CO2, Strojnica/CO2)"
         node = parse_formula_text(text, ROOMS, PARAMS)

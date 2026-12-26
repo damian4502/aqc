@@ -1403,18 +1403,27 @@ def load_resampled_pairs(
     now=None,
     fetch_rows=None,
     cache_backend=None,
+    include_unfilled=False,
 ):
     """Resampled wide frame (pair-key columns) plus raw means of the source points.
 
     Bin means are stitched first. ``resample_measurements`` then applies the
     same spike, ceiling, and fill rules as a chart that read the rows directly.
     One point per bin makes that second resample keep the mean and rebuild gaps.
+    With ``include_unfilled``, also return the frame from before gap filling so
+    a formula can tell a real sample from a forward-filled one.
     """
     pairs = list(pairs)
     clock = ChartSpan("resample")
     clock.note_pairs(pairs)
     clock.meta["pairs"] = len(pairs)
     clock.meta["interval"] = normalize_interval(interval_minutes)
+
+    def pack(filled, means, unfilled=None):
+        if not include_unfilled:
+            return filled, means
+        return filled, means, filled if unfilled is None else unfilled
+
     with clock.time("bins"):
         binned, raw_means = load_binned_pairs(
             pairs,
@@ -1428,21 +1437,21 @@ def load_resampled_pairs(
     if binned is None or binned.empty:
         clock.meta["rows"] = 0
         clock.emit()
-        return pd.DataFrame(), raw_means
+        return pack(pd.DataFrame(), raw_means, pd.DataFrame())
     # Raw points are already one row per timestamp. Melting them into long
     # form and pivoting back does not change the values when spikes are off.
     try:
         spike = float(spike_factor or 0)
     except (TypeError, ValueError):
         spike = 0.0
-    from dashboard.views import parse_spike_ceiling, resample_measurements
+    from dashboard.views import apply_fill, parse_spike_ceiling, resample_measurements
 
     ceiling = parse_spike_ceiling(spike_ceiling)
     if int(clock.meta["interval"]) <= 0 and spike <= 0 and ceiling <= 0:
         clock.meta["rows"] = int(binned.notna().sum().sum())
         clock.meta["out"] = len(binned)
         clock.emit()
-        return binned, raw_means
+        return pack(binned, raw_means, binned)
     with clock.time("melt"):
         long = binned.reset_index()
         index_name = long.columns[0]
@@ -1454,18 +1463,24 @@ def load_resampled_pairs(
         resampled = resample_measurements(
             long,
             normalize_interval(interval_minutes),
-            fill_method,
+            "none" if include_unfilled else fill_method,
             spike_factor=spike_factor,
             spike_ceiling=spike_ceiling,
         )
     if resampled is None or getattr(resampled, "empty", True):
         clock.meta["out"] = 0
         clock.emit()
-        return pd.DataFrame(), raw_means
+        return pack(pd.DataFrame(), raw_means, pd.DataFrame())
     resampled.index.name = "timestamp"
-    clock.meta["out"] = len(resampled)
+    filled = resampled
+    unfilled = resampled
+    if include_unfilled and int(clock.meta["interval"]) > 0:
+        unfilled = resampled
+        filled = apply_fill(unfilled, fill_method)
+        filled.index.name = "timestamp"
+    clock.meta["out"] = len(filled)
     clock.emit()
-    return resampled, raw_means
+    return pack(filled, raw_means, unfilled)
 
 
 def distinct_measurement_pairs(start=None, end=None, room_id=None, parameter_id=None, all_data=False):
