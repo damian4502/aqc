@@ -29,25 +29,25 @@ class Parameter(models.Model):
         blank=True,
         default="",
         verbose_name="Formula",
-        help_text=(
-            "Leave empty for a measured parameter. A formula is plotted and not stored. "
-            "Same syntax as Compare: Room/Parameter, numbers, + − * /, parentheses, "
-            "min(), max(), avg(), and range(). range() is the highest minus the lowest. "
-            "avg() ignores an input that has no measurement at that time. "
-            "ah(temperature, humidity) is absolute humidity in g/m³. "
-            "avp(temperature, humidity) is actual vapor pressure in Pa. "
-            "hdp(temp1, rh1, temp2, rh2, height) is the pressure difference in Pa "
-            "caused by humidity over that height in meters. "
-            "dew(temperature, humidity) is the dew point in °C. "
-            "mr(temperature, humidity, pressure) is the mixing ratio in g/kg. "
-            "Pressure may be Pa or hPa. "
-            "lt(a, b) is 1 when b is greater than a, otherwise 0. "
-            "Temperature is °C and humidity is relative humidity in percent. "
-            "Use x/Parameter for the current room, for example "
-            "(x/PM10 / Outdoor/PM10) * 100 — that is one line per room. A formula that "
-            "names every room is one series. The unit is the Unit field. "
-            "Names are matched as written, so rename a room or parameter and update the formula."
-        ),
+        # help_text=(
+            # "Leave empty for a measured parameter. A formula is plotted and not stored. "
+            # "Same syntax as Compare: Room/Parameter, numbers, + − * /, parentheses, "
+            # "min(), max(), avg(), and range(). range() is the highest minus the lowest. "
+            # "avg() ignores an input that has no measurement at that time. "
+            # "ah(temperature, humidity) is absolute humidity in g/m³. "
+            # "avp(temperature, humidity) is actual vapor pressure in Pa. "
+            # "hdp(temp1, rh1, temp2, rh2, height) is the pressure difference in Pa "
+            # "caused by humidity over that height in meters. "
+            # "dew(temperature, humidity) is the dew point in °C. "
+            # "mr(temperature, humidity, pressure) is the mixing ratio in g/kg. "
+            # "Pressure may be Pa or hPa. "
+            # "lt(a, b) is 1 when b is greater than a, otherwise 0. "
+            # "Temperature is °C and humidity is relative humidity in percent. "
+            # "Use x/Parameter for the current room, for example "
+            # "(x/PM10 / Outdoor/PM10) * 100 — that is one line per room. A formula that "
+            # "names every room is one series. The unit is the Unit field. "
+            # "Names are matched as written, so rename a room or parameter and update the formula."
+        # ),
     )
     color = models.CharField(
         max_length=7,
