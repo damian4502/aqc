@@ -308,7 +308,7 @@
         if (!getPageVisibility()) return;
         if (typeof client === "undefined" || !client) return;
 		
-		client.publish("vila/sentjane/asgard/cmd/all", "live_mode", { qos: 0 });
+//		client.publish("vila/sentjane/asgard/cmd/all", "live_mode", { qos: 0 });
 		
 /*         const names = measuredIdentifiers();
         if (!names.length) return;
