@@ -25,9 +25,9 @@ services:
     command:
       - redis-server
       - --appendonly
-      - "yes"
-      - --appendfsync
-      - everysec
+      - "no"
+      #- --appendfsync
+      #- everysec
       - --save
       - "60"
       - "1000"
@@ -54,7 +54,10 @@ services:
     volumes:
       - .:/app
     ports:
-      - "8000:8000"
+      - target: 8000
+        published: 8000
+        protocol: tcp
+        mode: host
     depends_on:
       - db
       - redis
