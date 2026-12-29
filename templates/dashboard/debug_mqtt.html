@@ -41,19 +41,26 @@
         <div class="flex flex-wrap gap-4 items-end pt-2 border-t border-slate-700/60">
             <div class="flex-1 min-w-[180px]">
                 <label class="block text-xs text-slate-400 mb-1">Publish topic</label>
-                <input type="text" id="pub-topic" value="vila/sentjane/test"
+                <input type="text" id="pub-topic" list="pub-topic-history-list" value="vila/sentjane/test"
                        class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-blue-500 font-mono">
+                <datalist id="pub-topic-history-list"></datalist>
             </div>
             <div class="flex-[2] min-w-[220px]">
                 <label class="block text-xs text-slate-400 mb-1">Message / Payload</label>
-                <input type="text" id="pub-message" value='{"test": 123}'
+                <input type="text" id="pub-message" list="pub-msg-history-list" value='{"test": 123}'
                        class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-blue-500 font-mono">
+                <datalist id="pub-msg-history-list"></datalist>
             </div>
             <button onclick="publishMessage()"
                     class="bg-blue-600 hover:bg-blue-500 text-white font-medium px-5 py-2.5 rounded-2xl transition-all active:scale-95">
                 Publish
             </button>
         </div>
+
+        <!-- Publish topic history chips -->
+        <div id="pub-topic-history-chips" class="flex flex-wrap gap-2"></div>
+        <!-- Payload message history chips -->
+        <div id="pub-msg-history-chips" class="flex flex-wrap gap-2"></div>
     </div>
 
     <div class="glass rounded-3xl overflow-hidden">
@@ -91,6 +98,8 @@
         pubMsg:    'mqtt_debug_pub_message',
         maxMsg:    'mqtt_debug_max_messages',
         history:   'mqtt_debug_topic_history',
+        pubHistory: 'mqtt_debug_pub_topic_history',
+        msgHistory: 'mqtt_debug_pub_msg_history',
     };
 
     const LEVEL_COLORS = {
@@ -122,6 +131,8 @@
         if (max) document.getElementById('max-messages').value = max;
 
         renderTopicHistory();
+        renderPubTopicHistory();
+        renderMsgHistory();
     }
 
     function saveField(key, value) {
@@ -149,6 +160,116 @@
         const hist = getTopicHistory().filter(t => t !== topic);
         localStorage.setItem(LS_KEYS.history, JSON.stringify(hist));
         renderTopicHistory();
+    }
+
+    function getPubTopicHistory() {
+        try {
+            return JSON.parse(localStorage.getItem(LS_KEYS.pubHistory) || '[]');
+        } catch {
+            return [];
+        }
+    }
+
+    function addToPubTopicHistory(topic) {
+        if (!topic) return;
+        let hist = getPubTopicHistory().filter(t => t !== topic);
+        hist.unshift(topic);
+        if (hist.length > MAX_HISTORY) hist = hist.slice(0, MAX_HISTORY);
+        localStorage.setItem(LS_KEYS.pubHistory, JSON.stringify(hist));
+        renderPubTopicHistory();
+    }
+
+    function removeFromPubTopicHistory(topic) {
+        const hist = getPubTopicHistory().filter(t => t !== topic);
+        localStorage.setItem(LS_KEYS.pubHistory, JSON.stringify(hist));
+        renderPubTopicHistory();
+    }
+
+    function renderPubTopicHistory() {
+        const hist = getPubTopicHistory();
+        const list = document.getElementById('pub-topic-history-list');
+        const chips = document.getElementById('pub-topic-history-chips');
+        if (!list || !chips) return;
+
+        list.innerHTML = hist.map(t => `<option value="${escapeAttr(t)}">`).join('');
+
+        if (hist.length === 0) {
+            chips.innerHTML = '';
+            return;
+        }
+
+        chips.innerHTML = hist.map(t => `
+            <button type="button"
+                    class="group flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono
+                           bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all"
+                    title="Use publish topic ${escapeAttr(t)}">
+                <span onclick="quickSetPubTopic('${escapeJs(t)}')">${escapeHtml(t)}</span>
+                <span onclick="removeFromPubTopicHistory('${escapeJs(t)}'); event.stopPropagation();"
+                      class="text-slate-500 hover:text-red-400 leading-none" title="Remove from history">×</span>
+            </button>
+        `).join('');
+    }
+
+    function quickSetPubTopic(topic) {
+        document.getElementById('pub-topic').value = topic;
+        saveField(LS_KEYS.pubTopic, topic);
+    }
+
+    function getMsgHistory() {
+        try {
+            return JSON.parse(localStorage.getItem(LS_KEYS.msgHistory) || '[]');
+        } catch {
+            return [];
+        }
+    }
+
+    function addToMsgHistory(msg) {
+        if (msg === undefined || msg === null) return;
+        const s = String(msg);
+        if (!s) return;
+        let hist = getMsgHistory().filter(m => m !== s);
+        hist.unshift(s);
+        if (hist.length > MAX_HISTORY) hist = hist.slice(0, MAX_HISTORY);
+        localStorage.setItem(LS_KEYS.msgHistory, JSON.stringify(hist));
+        renderMsgHistory();
+    }
+
+    function removeFromMsgHistory(msg) {
+        const hist = getMsgHistory().filter(m => m !== msg);
+        localStorage.setItem(LS_KEYS.msgHistory, JSON.stringify(hist));
+        renderMsgHistory();
+    }
+
+    function renderMsgHistory() {
+        const hist = getMsgHistory();
+        const list = document.getElementById('pub-msg-history-list');
+        const chips = document.getElementById('pub-msg-history-chips');
+        if (!list || !chips) return;
+
+        list.innerHTML = hist.map(m => `<option value="${escapeAttr(m)}">`).join('');
+
+        if (hist.length === 0) {
+            chips.innerHTML = '';
+            return;
+        }
+
+        chips.innerHTML = hist.map(m => {
+            const display = m.length > 40 ? m.slice(0, 37) + '...' : m;
+            return `
+            <button type="button"
+                    class="group flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono
+                           bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all"
+                    title="Use payload: ${escapeAttr(m)}">
+                <span onclick="quickSetPubMsg('${escapeJs(m)}')">${escapeHtml(display)}</span>
+                <span onclick="removeFromMsgHistory('${escapeJs(m)}'); event.stopPropagation();"
+                      class="text-slate-500 hover:text-red-400 leading-none" title="Remove from history">×</span>
+            </button>
+        `}).join('');
+    }
+
+    function quickSetPubMsg(msg) {
+        document.getElementById('pub-message').value = msg;
+        saveField(LS_KEYS.pubMsg, msg);
     }
 
     function renderTopicHistory() {
@@ -264,12 +385,10 @@
     }
 
     function subscribeToTopic(topic) {
-        if (!debugClient || !topic) return;
-
-        if (currentSubscription && currentSubscription !== topic) {
+        if (!debugClient) return;
+        if (currentSubscription) {
             debugClient.unsubscribe(currentSubscription);
         }
-
         debugClient.subscribe(topic, function (err) {
             if (!err) {
                 currentSubscription = topic;
@@ -303,7 +422,8 @@
 
         saveField(LS_KEYS.pubTopic, topic);
         saveField(LS_KEYS.pubMsg, message);
-        addToTopicHistory(topic);
+        addToPubTopicHistory(topic);
+        addToMsgHistory(message);
 
         debugClient.publish(topic, message, { qos: 0 }, function (err) {
             if (err) console.error('Publish error:', err);
