@@ -21,7 +21,7 @@
     </div>
 
     <div id="compare-legend" class="flex flex-wrap gap-2 text-xs"></div>
-    <div id="compare-badges" class="hidden flex flex-wrap gap-3 text-xs"></div>
+    <div id="compare-badges" class="hidden flex flex-wrap items-center gap-3 text-xs"></div>
 
     <div id="compare-chart-card" class="glass rounded-3xl p-4 sm:p-8 overflow-x-auto relative">
         <div id="compare-empty" class="hidden py-16 text-center">
@@ -1547,6 +1547,7 @@ function compareQuery() {
 
 function scheduleCompareLoad(options = {}) {
     if (!document.getElementById('compare-form')) return;
+    renderBadges();
     const immediate = !!options.immediate;
     if (compareTimer) {
         clearTimeout(compareTimer);
@@ -1689,14 +1690,176 @@ function toggleCompareSeries(item) {
     paintSeriesStrip();
 }
 
-function paintBadges(meta, hasChart) {
+let badgeMeta = null;
+let badgeHasChart = false;
+
+function quickKeyOf(btn) {
+    if (!btn) return '';
+    if (btn.dataset.days === '0') return 'all';
+    if (btn.dataset.hours) return btn.dataset.hours + 'h';
+    if (btn.dataset.days === '1') return '24h';
+    if (btn.dataset.days) return btn.dataset.days + 'd';
+    return '';
+}
+
+function currentQuickKey() {
+    const all = document.getElementById('all_data');
+    if (all && all.value === 'true') return 'all';
+    const start = parseLocalInput(document.getElementById('start_date') && document.getElementById('start_date').value);
+    let end = parseLocalInput(document.getElementById('end_date') && document.getElementById('end_date').value);
+    if (!start || !end) return '';
+    if (chartRangeMode === 'live') {
+        end = new Date(end.getTime() - 365 * 24 * 60 * 60 * 1000);
+        if (end.getTime() <= start.getTime()) return '';
+    }
+    const seconds = Math.abs(end.getTime() - start.getTime()) / 1000;
+    const presets = [
+        ['1h', 3600],
+        ['4h', 4 * 3600],
+        ['8h', 8 * 3600],
+        ['24h', 24 * 3600],
+        ['7d', 7 * 24 * 3600],
+        ['30d', 30 * 24 * 3600],
+        ['90d', 90 * 24 * 3600],
+    ];
+    let best = '';
+    let bestDelta = null;
+    presets.forEach(([key, expected]) => {
+        const tolerance = expected >= 24 * 3600 ? 90 * 60 : 90;
+        const delta = Math.abs(seconds - expected);
+        if (delta <= tolerance && (bestDelta === null || delta < bestDelta)) {
+            best = key;
+            bestDelta = delta;
+        }
+    });
+    return best;
+}
+
+function syncQuickHighlight() {
+    const key = currentQuickKey();
+    document.querySelectorAll('.quick-date-btn').forEach((btn) => {
+        const on = key !== '' && quickKeyOf(btn) === key;
+        btn.classList.toggle('bg-blue-600', on);
+        btn.classList.toggle('text-white', on);
+        if (on) btn.classList.remove('bg-slate-800');
+        else if (!btn.classList.contains('bg-slate-800')) btn.classList.add('bg-slate-800');
+    });
+    if (key) {
+        document.querySelectorAll('.now-range-btn, #apply-zoom-btn').forEach((btn) => {
+            btn.classList.remove('bg-blue-600', 'text-white');
+            if (!btn.classList.contains('bg-slate-800')) btn.classList.add('bg-slate-800');
+        });
+    }
+    return key;
+}
+
+function stepQuick(direction) {
+    const buttons = [...document.querySelectorAll('.quick-date-btn')];
+    if (!buttons.length) return;
+    const key = syncQuickHighlight();
+    const current = buttons.find((btn) => quickKeyOf(btn) === key);
+    const index = current ? buttons.indexOf(current) : (direction > 0 ? -1 : 0);
+    applyQuickRange(buttons[(index + direction + buttons.length) % buttons.length]);
+}
+
+function stepSelect(select, direction) {
+    if (!select || !select.options.length) return;
+    const count = select.options.length;
+    let index = select.selectedIndex;
+    if (index < 0) index = 0;
+    const next = (index + direction + count) % count;
+    if (next === index) return;
+    select.selectedIndex = next;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function eventModeIndex() {
+    const show = document.querySelector('input[name="events"][type="checkbox"]');
+    const all = document.querySelector('input[name="events_all"][type="checkbox"]');
+    if (show && show.checked && all && all.checked) return 2;
+    if (show && show.checked) return 1;
+    return 0;
+}
+
+function stepEvents(direction) {
+    const show = document.querySelector('input[name="events"][type="checkbox"]');
+    const all = document.querySelector('input[name="events_all"][type="checkbox"]');
+    if (!show) return;
+    const index = (eventModeIndex() + direction + 3) % 3;
+    show.checked = index !== 0;
+    if (all) all.checked = index === 2;
+    show.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function badgeArrow(direction, label, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'inline-flex items-center justify-center w-6 h-6 rounded-full text-slate-400 hover:text-white hover:bg-slate-700/80';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    const icon = document.createElement('i');
+    icon.className = 'fas fa-chevron-' + (direction < 0 ? 'left' : 'right') + ' text-[10px]';
+    icon.setAttribute('aria-hidden', 'true');
+    btn.appendChild(icon);
+    btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        onClick();
+    });
+    return btn;
+}
+
+function badgeStepper(label, prevLabel, nextLabel, onPrev, onNext) {
+    const span = document.createElement('span');
+    span.className = 'inline-flex items-center rounded-full bg-slate-800 text-slate-200 whitespace-nowrap';
+    span.appendChild(badgeArrow(-1, prevLabel, onPrev));
+    const text = document.createElement('span');
+    text.className = 'px-1.5 py-1.5';
+    text.textContent = label;
+    span.appendChild(text);
+    span.appendChild(badgeArrow(1, nextLabel, onNext));
+    return span;
+}
+
+function renderBadges() {
     const el = document.getElementById('compare-badges');
     if (!el) return;
     el.replaceChildren();
-    if (!hasChart) {
+    if (!badgeHasChart) {
         el.classList.add('hidden');
         return;
     }
+    const key = syncQuickHighlight();
+    const quickBtn = key
+        ? [...document.querySelectorAll('.quick-date-btn')].find((btn) => quickKeyOf(btn) === key)
+        : null;
+    if (quickBtn) {
+        el.appendChild(badgeStepper(
+            quickBtn.textContent.trim(),
+            'Previous range',
+            'Next range',
+            () => stepQuick(-1),
+            () => stepQuick(1),
+        ));
+    }
+    const interval = document.getElementById('interval');
+    if (interval && interval.selectedIndex >= 0) {
+        const option = interval.options[interval.selectedIndex];
+        el.appendChild(badgeStepper(
+            option ? option.textContent.trim() : '',
+            'Previous resampling',
+            'Next resampling',
+            () => stepSelect(interval, -1),
+            () => stepSelect(interval, 1),
+        ));
+    }
+    el.appendChild(badgeStepper(
+        ['Events off', 'Events', 'All events'][eventModeIndex()],
+        'Previous events',
+        'Next events',
+        () => stepEvents(-1),
+        () => stepEvents(1),
+    ));
+    const meta = badgeMeta || {};
     const norm = { off: 'Raw', zscore: 'Z-score', minmax: 'Min-max' }[meta.normalize] || '';
     const bits = [
         meta.series_count ? meta.series_count + ' series' : '',
@@ -1712,7 +1875,23 @@ function paintBadges(meta, hasChart) {
         span.textContent = text;
         el.appendChild(span);
     });
-    el.classList.toggle('hidden', !bits.length);
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.className = 'px-2 py-1.5 text-sky-300 hover:text-sky-200 hover:underline';
+    reset.textContent = 'Reset';
+    reset.title = 'Clear series and calculations';
+    reset.addEventListener('click', (e) => {
+        e.preventDefault();
+        resetCompare();
+    });
+    el.appendChild(reset);
+    el.classList.remove('hidden');
+}
+
+function paintBadges(meta, hasChart) {
+    badgeMeta = meta || {};
+    badgeHasChart = !!hasChart;
+    renderBadges();
 }
 
 function paintStats(rows, hasChart) {
