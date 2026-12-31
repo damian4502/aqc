@@ -416,15 +416,9 @@ document.addEventListener('DOMContentLoaded', function() {
 		
 		//for (parameter in parameter_map) client.publish("vila/sentjane/asgard/cmd/all", parameter, { qos: 0 });
 		for (topic in mqtt_topics) client.subscribe(topic);
-		client.publish("vila/sentjane/asgard/cmd/all", "live_mode", { qos: 0 });
+		client.publish("vila/sentjane/asgard/cmd/all", "overview", { qos: 0 });
       });
 
-document.addEventListener('visibilitychange', () => {
-	pageVisible = document.visibilityState === 'visible';
-    if (getPageVisibility()) {
-		client.publish("vila/sentjane/asgard/cmd/all", "live_mode", { qos: 0 });
-    }
-});
 
   document.querySelectorAll('.glass.rounded-3xl').forEach(card => {
     updateAQIProgressBar(card);

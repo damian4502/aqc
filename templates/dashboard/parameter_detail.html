@@ -1015,14 +1015,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-	window.setInterval(function() {
-		if (getPageVisibility()) {
-			if (getRangeMode() == 'live') try { client.publish("vila/sentjane/asgard/cmd/all", "live_mode", { qos: 0 }); } catch {}
-		}
-	
-	}, 9000);
-	if (getRangeMode() == 'live') try { client.publish("vila/sentjane/asgard/cmd/all", "live_mode", { qos: 0 }); } catch {}
-
 });
 
 
