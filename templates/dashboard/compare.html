@@ -1,35 +1,259 @@
 {% extends "base.html" %}
 
-{% block title %}Compare series - Air Quality Control{% endblock %}
+{% block title %}Charts - Air Quality Control{% endblock %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto space-y-8">
+<div class="max-w-7xl mx-auto space-y-6">
 
-    <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div>
-            <h1 class="text-4xl sm:text-5xl font-bold text-white tracking-tighter">Compare series</h1>
-            <p class="text-slate-400 mt-2 max-w-2xl">
-                Overlay room and parameter series on one graph. Pick a room and a
-                parameter and the series is added at once. Choose All to add every
-                value in that list.
+    <div>
+        <h1 class="text-3xl font-bold text-white tracking-tighter">Charts</h1>
+        <p class="text-slate-400 mt-1 text-sm max-w-3xl">
+            Overlay rooms and parameters on one chart. The chart is drawn as soon as the page opens.
+            All adds only room and parameter pairs that already have measurements.
+        </p>
+    </div>
+
+    <div id="compare-error" class="hidden glass rounded-3xl p-8 border-l-4 border-amber-500">
+        <p class="text-amber-200"></p>
+    </div>
+    <div id="compare-notice" class="hidden glass rounded-3xl p-6 border-l-4 border-sky-500">
+        <p class="text-sky-200 text-sm"></p>
+    </div>
+
+    <div id="compare-legend" class="flex flex-wrap gap-2 text-xs"></div>
+    <div id="compare-badges" class="hidden flex flex-wrap gap-3 text-xs"></div>
+
+    <div id="compare-chart-card" class="glass rounded-3xl p-4 sm:p-8 overflow-x-auto relative">
+        <div id="compare-empty" class="hidden py-16 text-center">
+            <i class="fas fa-chart-area text-4xl text-slate-600 mb-4"></i>
+            <p class="text-slate-300 text-lg">Select rooms and parameters to draw the overlay.</p>
+            <p class="text-slate-500 text-sm mt-2">
+                Same parameter in two rooms shows how a quantity travels through the house.
+                Two parameters in one room show which moves first.
             </p>
         </div>
-        <div class="text-xs text-slate-500 max-w-sm">
-            Min-max and Z-score put different units on a shared shape scale.
-            Raw keeps original units and uses a second Y-axis when exactly two
-            units are selected.
+        <div id="compare-chart" class="hidden w-full rounded-3xl overflow-hidden">
+            <div id="compare-plot" class="w-full" style="min-height: 640px;"></div>
+        </div>
+        <div id="chart-loading" class="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 z-20" aria-hidden="false">
+            <span class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-slate-950/85 border border-slate-600 text-sky-300 shadow-lg">
+                <i class="fas fa-spinner fa-spin text-lg" aria-hidden="true"></i>
+            </span>
         </div>
     </div>
 
-    <form method="get" id="compare-form" class="space-y-6">
+    <div id="compare-stats" class="hidden glass rounded-3xl p-6">
+        <h2 class="text-xl font-semibold text-white mb-4">Series summary (raw values)</h2>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead>
+                    <tr class="text-left text-slate-400 border-b border-slate-700">
+                        <th class="py-2 pr-4 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex items-center gap-1 hover:text-slate-200" data-sort="label" data-type="text" title="Sort by series">Series <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                        <th class="py-2 pr-4 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex items-center gap-1 hover:text-slate-200" data-sort="unit" data-type="text" title="Sort by unit">Unit <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                        <th class="py-2 pr-4 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="n" data-type="number" title="Sort by count">n <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                        <th class="py-2 pr-4 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="average" data-type="number" title="Sort by average of recorded measurements. Filled gaps are not included.">Average <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                        <th class="py-2 pr-4 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="min" data-type="number" title="Sort by minimum">Min <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                        <th class="py-2 pr-4 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="max" data-type="number" title="Sort by maximum">Max <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                        <th class="py-2 pr-4 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="mean" data-type="number" title="Sort by mean of the plotted series, including filled gaps">Mean <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                        <th class="py-2 pr-4 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="std" data-type="number" title="Sort by sample standard deviation">Std <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                        <th class="py-2 font-medium" aria-sort="none">
+                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="last" data-type="number" title="Sort by last value">Last <span class="stats-sort-mark w-3 text-[10px]"></span></button>
+                        </th>
+                    </tr>
+                </thead>
+                <tbody id="compare-stats-body"></tbody>
+            </table>
+            <p class="text-[11px] text-slate-500 mt-3">Average is the mean of recorded measurements. Mean is the mean of the plotted series, so resampled bins and filled gaps count.</p>
+        </div>
+    </div>
 
-        <div class="glass rounded-3xl p-6">
+    <form method="get" id="compare-form">
+        <div class="glass rounded-3xl p-4 sm:p-6">
+            <div class="flex flex-wrap gap-2 mb-5" role="tablist">
+                <button type="button" data-chart-tab="settings" class="chart-tab px-4 py-2 rounded-xl text-sm bg-blue-600 text-white">Chart settings</button>
+                <button type="button" data-chart-tab="series" class="chart-tab px-4 py-2 rounded-xl text-sm text-slate-300 hover:text-white hover:bg-slate-800">Series</button>
+                <button type="button" data-chart-tab="calculation" class="chart-tab px-4 py-2 rounded-xl text-sm text-slate-300 hover:text-white hover:bg-slate-800">Calculation</button>
+                <button type="button" data-chart-tab="templates" class="chart-tab px-4 py-2 rounded-xl text-sm text-slate-300 hover:text-white hover:bg-slate-800">Templates</button>
+            </div>
+            <div data-chart-panel="settings">
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-4 gap-y-4 items-end">
+
+                <div>
+                    <label class="block text-xs text-slate-400 mb-1.5">Period</label>
+                    <div id="range-mode" data-initial="{{ chart_range_mode|default:'fixed' }}" class="flex w-full rounded-2xl bg-slate-900 border border-slate-700 p-1">
+                        <button type="button" data-range-mode="fixed" class="range-mode-btn flex-1 px-3 py-2.5 text-sm rounded-xl transition-all {% if chart_range_mode != 'live' %}bg-blue-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">Range</button>
+                        <button type="button" data-range-mode="live" class="range-mode-btn flex-1 px-3 py-2.5 text-sm rounded-xl transition-all {% if chart_range_mode == 'live' %}bg-blue-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">Live</button>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">From
+                        {% include "dashboard/help_button.html" with help_label="About the time range" help_text="From and To bound the measurements on the chart. Range keeps both dates. Live hides To and redraws up to now. The buttons below fill a recent range and keep the current mode. All ignores the two dates and uses every stored sample." %}
+                    </label>
+                    <input type="datetime-local" name="start" id="start_date"
+                           value="{{ start|date:'Y-m-d\TH:i' }}"
+                           class="w-full bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-white focus:outline-none focus:border-blue-500">
+                </div>
+                <div id="end-date-wrap" class="{% if chart_range_mode == 'live' %}hidden{% endif %}">
+                    <label class="block text-xs text-slate-400 mb-1.5">To</label>
+                    <input type="datetime-local" name="end" id="end_date"
+                           value="{{ end|date:'Y-m-d\TH:i' }}"
+                           class="w-full bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-white focus:outline-none focus:border-blue-500">
+                </div>
+                <div>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Normalize
+                        {% include "dashboard/help_button.html" with help_label="About normalize" help_text="Raw values keeps each series in its own units. Min-max stretches every series from 0 to 1 so the shapes can be compared. Z-score shows how far a point sits from that series' own average, in standard deviations. The summary table stays in the original units." %}
+                    </label>
+                    <select name="normalize" id="normalize"
+                            class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
+                        <option value="minmax" {% if normalize == 'minmax' %}selected{% endif %}>Min-max (0–1)</option>
+                        <option value="zscore" {% if normalize == 'zscore' %}selected{% endif %}>Z-score</option>
+                        <option value="off" {% if normalize == 'off' %}selected{% endif %}>Raw values</option>
+                    </select>
+                </div>
+
+                <div class="sm:col-span-2">
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Resampling
+                        {% include "dashboard/help_button.html" with help_label="About resampling" help_text="The first box is the bin width. All recorded values keeps every sample and ignores the second box. A wider bin averages the points inside it, which smooths noise but hides a short spike. The second box fills empty bins: Forward fill repeats the last value, Backward fill repeats the next one, Interpolation draws a line between neighbours, and 0 writes a zero." %}
+                    </label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <select name="interval" id="interval"
+                                class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
+                            <option value="0"    {% if interval == 0 %}selected{% endif %}>All recorded values</option>
+                            <option value="1"    {% if interval == 1 %}selected{% endif %}>1 min</option>
+                            <option value="5"    {% if interval == 5 %}selected{% endif %}>5 min</option>
+                            <option value="15"   {% if interval == 15 %}selected{% endif %}>15 min</option>
+                            <option value="60"   {% if interval == 60 %}selected{% endif %}>1 hour</option>
+                            <option value="1440" {% if interval == 1440 %}selected{% endif %}>1 day</option>
+                        </select>
+                        <select name="fill_method" id="fill_method"
+                                class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
+                            <option value="ffill"       {% if fill_method == 'ffill' %}selected{% endif %}>Forward fill</option>
+                            <option value="interpolate" {% if fill_method == 'interpolate' %}selected{% endif %}>Interpolation</option>
+                            <option value="bfill"       {% if fill_method == 'bfill' %}selected{% endif %}>Backward fill</option>
+                            <option value="zero"        {% if fill_method == 'zero' %}selected{% endif %}>Fill with 0</option>
+                        </select>
+                    </div>
+                    <p id="raw-interval-hint" class="text-xs text-slate-500 mt-1.5 {% if interval != 0 %}hidden{% endif %}">
+                        Plots every recorded value, with no time-bin averaging. Narrow the time range if the chart is slow.
+                    </p>
+                </div>
+
+                <div>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Ignore spikes
+                        {% include "dashboard/help_button.html" with help_label="About spike removal" help_text="Drops samples that jump far from their neighbours before the chart is drawn. Mild removes only the largest jumps. Aggressive removes smaller ones too. Cap clips anything still above that number. Off and an empty cap keep every sample. The cap is shared across charts." %}
+                    </label>
+                    <div class="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
+                    <select name="spike_factor" id="spike_factor"
+                            class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
+                        <option value="0"   {% if not spike_factor or spike_factor == 0 %}selected{% endif %}>Off</option>
+                        <option value="3.5" {% if spike_factor == 3.5 %}selected{% endif %}>Mild</option>
+                        <option value="2.5" {% if spike_factor == 2.5 %}selected{% endif %}>Medium</option>
+                        <option value="1.5" {% if spike_factor == 1.5 %}selected{% endif %}>Aggressive</option>
+                    </select>
+                    <input type="text" inputmode="decimal" name="spike_ceiling" id="spike_ceiling"
+                           value="{{ spike_ceiling }}" placeholder="Cap"
+                           title="Clip every series above this number. Empty means no cap. Shared across charts."
+                           autocomplete="off"
+                           class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-3 py-3 text-sm text-white focus:outline-none focus:border-blue-500">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Events
+                        {% include "dashboard/help_button.html" with help_label="About events" help_text="Show draws event markers linked to the selected rooms or parameters. All also draws events that have no room or parameter, but only while Show is on." %}
+                    </label>
+                    <div class="grid grid-cols-2 gap-2">
+                    <label class="inline-flex items-center justify-center gap-2 h-[46px] px-3 rounded-2xl bg-slate-900 border border-slate-700 text-sm text-slate-200 cursor-pointer">
+                        <input type="hidden" name="events" value="0">
+                        <input type="checkbox" name="events" value="1" class="accent-emerald-500 w-4 h-4"
+                               {% if show_events %}checked{% endif %}>
+                        Show
+                    </label>
+                    <label class="inline-flex items-center justify-center gap-2 h-[46px] px-3 rounded-2xl bg-slate-900 border border-slate-700 text-sm text-slate-200 cursor-pointer"
+                           title="Show every event in this time range, including events with no room or parameter. Applies only while Show is on.">
+                        <input type="hidden" name="events_all" value="0">
+                        <input type="checkbox" name="events_all" value="1" class="accent-emerald-500 w-4 h-4"
+                               {% if show_all_events %}checked{% endif %}>
+                        All
+                    </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3 mt-5">
+                <button type="button"
+                        class="now-range-btn px-4 py-2.5 text-sm rounded-2xl transition-all bg-slate-800 hover:bg-slate-700 {% if chart_range_mode != 'live' %}hidden{% endif %}"
+                        title="Set From to the current time">Now</button>
+                <button type="button" data-hours="1"  class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '1h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">1h</button>
+                <button type="button" data-hours="8"  class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '8h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">8h</button>
+                <button type="button" data-days="1"   class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '24h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">24h</button>
+                <button type="button" data-days="7"   class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '7d' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">7d</button>
+                <button type="button" data-days="30"  class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '30d' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">30d</button>
+                <button type="button" data-days="0"   class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == 'all' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">All</button>
+                <button type="button" id="apply-zoom-btn"
+                        title="Set From/To to the current chart zoom"
+                        class="inline-flex items-center px-4 py-2.5 text-sm rounded-2xl transition-all {% if request.GET.zoomed == '1' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">
+                    <i class="fas fa-search-plus mr-1"></i>
+                    Zoom
+                </button>
+
+                <input type="hidden" name="selection" value="1">
+                <input type="hidden" name="range_mode" id="range_mode" value="{{ chart_range_mode|default:'fixed' }}">
+                <input type="hidden" name="all" id="all_data" value="{% if all_data %}true{% endif %}">
+                <input type="hidden" name="quick" id="quick" value="{{ request.GET.quick|default:'' }}">
+                <input type="hidden" name="quickh" id="quickh" value="{{ request.GET.quickh|default:'' }}">
+                <input type="hidden" name="zoomed" id="zoomed" value="{{ request.GET.zoomed|default:'' }}">
+
+                <div class="flex-1"></div>
+
+                <button type="button" id="reset-compare-btn"
+                        title="Clear series and calculations"
+                        class="bg-slate-800 hover:bg-slate-700 px-5 py-3 rounded-2xl text-sm font-medium transition-all">
+                    Reset
+                </button>
+                <button type="button" id="refresh-compare-btn"
+                        class="bg-blue-600 hover:bg-blue-500 px-6 py-3 rounded-2xl text-sm font-medium transition-all">
+                    Refresh chart
+                </button>
+                <button type="button" id="export-csv-btn"
+                        class="bg-emerald-600 hover:bg-emerald-500 px-6 py-3 rounded-2xl text-sm font-medium transition-all flex items-center gap-2">
+                    <i class="fas fa-download"></i>
+                    Export CSV
+                </button>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-3">
+                The chart loads on its own and redraws when series or calculations change.
+                Live hides To and redraws at the resampling interval.
+                Click a legend item to hide a series. Hover shows both the plotted
+                value and the original measurement.
+            </p>
+            </div>
+            <div data-chart-panel="series" class="hidden">
+
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
                 <label class="text-sm font-medium text-slate-200">
                     <i class="fas fa-plus-circle mr-1.5 text-emerald-400"></i> Series
                 </label>
                 <div class="flex items-center gap-3">
-                    <span class="text-[11px] text-slate-500">A series is added as soon as both lists have a choice. The lists stay put, so you can keep one room and switch parameters.</span>
+                    <span class="text-[11px] text-slate-500">A series is added as soon as both lists have a choice. All in either list skips pairs that have no measurements. The lists stay put, so you can keep one room and switch parameters.</span>
                     <div class="flex items-center gap-2 text-xs">
                         <button type="button" onclick="setSeriesEnabled('explicit-series', true)" class="text-emerald-400 hover:underline">All</button>
                         <span class="text-slate-600">|</span>
@@ -81,9 +305,9 @@
             </div>
             <p id="explicit-empty" class="text-[11px] text-slate-500 mt-3 {% if selected_series %}hidden{% endif %}">No series yet. Choose a room and a parameter. Click a name to turn it on or off.</p>
             <p class="text-[11px] text-slate-500 mt-1"><span id="series-preview">0</span> series selected. A calculated parameter is one series. A formula that names every room is still added from the calculation box.</p>
-        </div>
+            </div>
+            <div data-chart-panel="calculation" class="hidden">
 
-        <div class="glass rounded-3xl p-6">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
                 <label class="text-sm font-medium text-slate-200">
                     <i class="fas fa-calculator mr-1.5 text-amber-400"></i> Calculation
@@ -161,9 +385,9 @@
             </div>
             <p id="diff-empty" class="text-[11px] text-slate-500 mt-3 {% if selected_diffs %}hidden{% endif %}">No calculations yet. The series do not have to be checked above. Click a name to turn it on or off. The pen loads it into the field. Uncheck to leave it off the next chart.</p>
             <p class="text-[11px] text-slate-500 mt-1">Write Room/Parameter, numbers, + − * /, and min(), max(), avg(), range(), ah(), avp(), hdp(), dew(), mr(), lt(). min, max, and avg take two or more values. avg ignores an input that has no measurement at that time, including a gap after its sensor stops, and uses the rest. range takes one or more and is the highest minus the lowest. Those four also accept a room group: avg(Upstairs/CO2) uses every room in Upstairs. ah, avp, dew, and mr take temperature in °C and relative humidity in %. mr also takes pressure in Pa or hPa. hdp takes both rooms and a height in meters. lt(a, b) is 1 when b is greater than a, otherwise 0. Values are separated by commas and computed at each time. Parentheses group. * and / happen before + and −, so A − B * C is A − (B * C). The dropdowns insert at the cursor: a room or group inserts its name and a slash. Up to 24 series. Raw values show the result. With all recorded values, other series are paired to the first within 2 minutes. x/Parameter is for a saved parameter, not this box: it means the current room. The pen loads a calculation and selects its first room. Left and right move to the previous or next room or parameter, up and down change that name, and Enter adds it. The text stays, so the next name is one arrow away.</p>
-        </div>
+            </div>
+            <div data-chart-panel="templates" class="hidden">
 
-        <div class="glass rounded-3xl p-6">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
                 <label class="text-sm font-medium text-slate-200">
                     <i class="fas fa-bookmark mr-1.5 text-violet-400"></i> Templates
@@ -191,233 +415,9 @@
             {% else %}
             <p class="text-[11px] text-slate-500 mt-3">No templates yet. Saving overwrites a template with the same name.</p>
             {% endif %}
-        </div>
-
-        <div class="glass rounded-3xl p-6">
-            <div class="flex flex-wrap items-end gap-5">
-
-                <div id="range-mode" data-initial="{{ chart_range_mode|default:'fixed' }}" class="inline-flex rounded-2xl bg-slate-900 border border-slate-700 p-1 self-end">
-                    <button type="button" data-range-mode="fixed" class="range-mode-btn px-4 py-2.5 text-sm rounded-xl transition-all {% if chart_range_mode != 'live' %}bg-blue-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">Range</button>
-                    <button type="button" data-range-mode="live" class="range-mode-btn px-4 py-2.5 text-sm rounded-xl transition-all {% if chart_range_mode == 'live' %}bg-blue-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">Live</button>
-                </div>
-
-                <div class="flex gap-4 items-end">
-                    <div>
-                        <label class="flex items-center gap-1.5 text-sm text-slate-400 mb-1">From
-                            {% include "dashboard/help_button.html" with help_label="About the time range" help_text="From and To bound the measurements on the chart. Range keeps both dates. Live hides To and redraws up to now. The buttons below fill a recent range and keep the current mode. All ignores the two dates and uses every stored sample." %}
-                        </label>
-                        <input type="datetime-local" name="start" id="start_date"
-                               value="{{ start|date:'Y-m-d\TH:i' }}"
-                               class="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-white focus:outline-none focus:border-blue-500">
-                    </div>
-                    <div id="end-date-wrap" class="{% if chart_range_mode == 'live' %}hidden{% endif %}">
-                        <label class="block text-sm text-slate-400 mb-1">To</label>
-                        <input type="datetime-local" name="end" id="end_date"
-                               value="{{ end|date:'Y-m-d\TH:i' }}"
-                               class="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-white focus:outline-none focus:border-blue-500">
-                    </div>
-                </div>
-
-                <div>
-                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Normalize
-                        {% include "dashboard/help_button.html" with help_label="About normalize" help_text="Raw values keeps each series in its own units. Min-max stretches every series from 0 to 1 so the shapes can be compared. Z-score shows how far a point sits from that series' own average, in standard deviations. The summary table stays in the original units." %}
-                    </label>
-                    <select name="normalize" id="normalize"
-                            class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[160px]">
-                        <option value="minmax" {% if normalize == 'minmax' %}selected{% endif %}>Min-max (0–1)</option>
-                        <option value="zscore" {% if normalize == 'zscore' %}selected{% endif %}>Z-score</option>
-                        <option value="off" {% if normalize == 'off' %}selected{% endif %}>Raw values</option>
-                    </select>
-                </div>
-
-                <div class="min-w-[220px] flex-1">
-                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Resampling
-                        {% include "dashboard/help_button.html" with help_label="About resampling" help_text="The first box is the bin width. All recorded values keeps every sample and ignores the second box. A wider bin averages the points inside it, which smooths noise but hides a short spike. The second box fills empty bins: Forward fill repeats the last value, Backward fill repeats the next one, Interpolation draws a line between neighbours, and 0 writes a zero." %}
-                    </label>
-                    <div class="flex gap-3">
-                        <select name="interval" id="interval"
-                                class="flex-1 bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
-                            <option value="0"    {% if interval == 0 %}selected{% endif %}>All recorded values</option>
-                            <option value="1"    {% if interval == 1 %}selected{% endif %}>1 min</option>
-                            <option value="5"    {% if interval == 5 %}selected{% endif %}>5 min</option>
-                            <option value="15"   {% if interval == 15 %}selected{% endif %}>15 min</option>
-                            <option value="60"   {% if interval == 60 %}selected{% endif %}>1 hour</option>
-                            <option value="1440" {% if interval == 1440 %}selected{% endif %}>1 day</option>
-                        </select>
-                        <select name="fill_method" id="fill_method"
-                                class="flex-1 bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500">
-                            <option value="ffill"       {% if fill_method == 'ffill' %}selected{% endif %}>Forward fill</option>
-                            <option value="interpolate" {% if fill_method == 'interpolate' %}selected{% endif %}>Interpolation</option>
-                            <option value="bfill"       {% if fill_method == 'bfill' %}selected{% endif %}>Backward fill</option>
-                            <option value="zero"        {% if fill_method == 'zero' %}selected{% endif %}>Fill with 0</option>
-                        </select>
-                    </div>
-                    <p id="raw-interval-hint" class="text-xs text-slate-500 mt-1.5 {% if interval != 0 %}hidden{% endif %}">
-                        Plots every recorded value, with no time-bin averaging. Narrow the time range if the chart is slow.
-                    </p>
-                </div>
-
-                <div>
-                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Ignore spikes
-                        {% include "dashboard/help_button.html" with help_label="About spike removal" help_text="Drops samples that jump far from their neighbours before the chart is drawn. Mild removes only the largest jumps. Aggressive removes smaller ones too. Cap clips anything still above that number. Off and an empty cap keep every sample. The cap is shared across charts." %}
-                    </label>
-                    <div class="flex gap-2">
-                    <select name="spike_factor" id="spike_factor"
-                            class="bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 min-w-[140px]">
-                        <option value="0"   {% if not spike_factor or spike_factor == 0 %}selected{% endif %}>Off</option>
-                        <option value="3.5" {% if spike_factor == 3.5 %}selected{% endif %}>Mild</option>
-                        <option value="2.5" {% if spike_factor == 2.5 %}selected{% endif %}>Medium</option>
-                        <option value="1.5" {% if spike_factor == 1.5 %}selected{% endif %}>Aggressive</option>
-                    </select>
-                    <input type="text" inputmode="decimal" name="spike_ceiling" id="spike_ceiling"
-                           value="{{ spike_ceiling }}" placeholder="Cap"
-                           title="Clip every series above this number. Empty means no cap. Shared across charts."
-                           autocomplete="off"
-                           class="w-24 bg-slate-900 border border-slate-700 rounded-2xl px-3 py-3 text-sm text-white focus:outline-none focus:border-blue-500">
-                    </div>
-                </div>
-
-                <div>
-                    <label class="flex items-center gap-1.5 text-xs text-slate-400 mb-1.5">Events
-                        {% include "dashboard/help_button.html" with help_label="About events" help_text="Show draws event markers linked to the selected rooms or parameters. All also draws events that have no room or parameter, but only while Show is on." %}
-                    </label>
-                    <div class="flex gap-2">
-                    <label class="inline-flex items-center gap-2 h-[46px] px-4 rounded-2xl bg-slate-900 border border-slate-700 text-sm text-slate-200 cursor-pointer">
-                        <input type="hidden" name="events" value="0">
-                        <input type="checkbox" name="events" value="1" class="accent-emerald-500 w-4 h-4"
-                               {% if show_events %}checked{% endif %}>
-                        Show
-                    </label>
-                    <label class="inline-flex items-center gap-2 h-[46px] px-4 rounded-2xl bg-slate-900 border border-slate-700 text-sm text-slate-200 cursor-pointer"
-                           title="Show every event in this time range, including events with no room or parameter. Applies only while Show is on.">
-                        <input type="hidden" name="events_all" value="0">
-                        <input type="checkbox" name="events_all" value="1" class="accent-emerald-500 w-4 h-4"
-                               {% if show_all_events %}checked{% endif %}>
-                        All
-                    </label>
-                    </div>
-                </div>
             </div>
-
-            <div class="flex flex-wrap items-center gap-3 mt-5">
-                <button type="button"
-                        class="now-range-btn px-4 py-2.5 text-sm rounded-2xl transition-all bg-slate-800 hover:bg-slate-700 {% if chart_range_mode != 'live' %}hidden{% endif %}"
-                        title="Set From to the current time">Now</button>
-                <button type="button" data-hours="1"  class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '1h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">1h</button>
-                <button type="button" data-hours="8"  class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '8h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">8h</button>
-                <button type="button" data-days="1"   class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '24h' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">24h</button>
-                <button type="button" data-days="7"   class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '7d' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">7d</button>
-                <button type="button" data-days="30"  class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == '30d' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">30d</button>
-                <button type="button" data-days="0"   class="quick-date-btn px-4 py-2.5 text-sm rounded-2xl {% if active_quick == 'all' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">All</button>
-                <button type="button" id="apply-zoom-btn"
-                        title="Set From/To to the current chart zoom"
-                        class="inline-flex items-center px-4 py-2.5 text-sm rounded-2xl transition-all {% if request.GET.zoomed == '1' %}bg-blue-600 text-white{% else %}bg-slate-800 hover:bg-slate-700{% endif %}">
-                    <i class="fas fa-search-plus mr-1"></i>
-                    Zoom
-                </button>
-
-                <input type="hidden" name="selection" value="1">
-                <input type="hidden" name="range_mode" id="range_mode" value="{{ chart_range_mode|default:'fixed' }}">
-                <input type="hidden" name="all" id="all_data" value="{% if all_data %}true{% endif %}">
-                <input type="hidden" name="quick" id="quick" value="{{ request.GET.quick|default:'' }}">
-                <input type="hidden" name="quickh" id="quickh" value="{{ request.GET.quickh|default:'' }}">
-                <input type="hidden" name="zoomed" id="zoomed" value="{{ request.GET.zoomed|default:'' }}">
-
-                <div class="flex-1"></div>
-
-                <button type="button" id="reset-compare-btn"
-                        title="Clear series and calculations"
-                        class="bg-slate-800 hover:bg-slate-700 px-5 py-3 rounded-2xl text-sm font-medium transition-all">
-                    Reset
-                </button>
-                <button type="button" id="refresh-compare-btn"
-                        class="bg-blue-600 hover:bg-blue-500 px-6 py-3 rounded-2xl text-sm font-medium transition-all">
-                    Refresh chart
-                </button>
-                <button type="button" id="export-csv-btn"
-                        class="bg-emerald-600 hover:bg-emerald-500 px-6 py-3 rounded-2xl text-sm font-medium transition-all flex items-center gap-2">
-                    <i class="fas fa-download"></i>
-                    Export CSV
-                </button>
-            </div>
-            <p class="text-[11px] text-slate-500 mt-3">
-                The chart loads on its own and redraws when series or calculations change.
-                Live hides To and redraws at the resampling interval.
-                Click a legend item to hide a series. Hover shows both the plotted
-                value and the original measurement.
-            </p>
         </div>
     </form>
-
-    <div id="compare-error" class="hidden glass rounded-3xl p-8 border-l-4 border-amber-500">
-        <p class="text-amber-200"></p>
-    </div>
-    <div id="compare-notice" class="hidden glass rounded-3xl p-6 border-l-4 border-sky-500">
-        <p class="text-sky-200 text-sm"></p>
-    </div>
-
-    <div id="compare-legend" class="flex flex-wrap gap-2 text-xs"></div>
-    <div id="compare-badges" class="hidden flex flex-wrap gap-3 text-xs"></div>
-
-    <div id="compare-chart-card" class="glass rounded-3xl p-4 sm:p-8 overflow-x-auto relative">
-        <div id="compare-empty" class="hidden py-16 text-center">
-            <i class="fas fa-chart-area text-4xl text-slate-600 mb-4"></i>
-            <p class="text-slate-300 text-lg">Select rooms and parameters to draw the overlay.</p>
-            <p class="text-slate-500 text-sm mt-2">
-                Same parameter in two rooms shows how a quantity travels through the house.
-                Two parameters in one room show which moves first.
-            </p>
-        </div>
-        <div id="compare-chart" class="hidden w-full rounded-3xl overflow-hidden">
-            <div id="compare-plot" class="w-full" style="min-height: 640px;"></div>
-        </div>
-        <div id="chart-loading" class="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 z-20" aria-hidden="false">
-            <span class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-slate-950/85 border border-slate-600 text-sky-300 shadow-lg">
-                <i class="fas fa-spinner fa-spin text-lg" aria-hidden="true"></i>
-            </span>
-        </div>
-    </div>
-
-    <div id="compare-stats" class="hidden glass rounded-3xl p-6">
-        <h2 class="text-xl font-semibold text-white mb-4">Series summary (raw values)</h2>
-        <div class="overflow-x-auto">
-            <table class="w-full text-sm">
-                <thead>
-                    <tr class="text-left text-slate-400 border-b border-slate-700">
-                        <th class="py-2 pr-4 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex items-center gap-1 hover:text-slate-200" data-sort="label" data-type="text" title="Sort by series">Series <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                        <th class="py-2 pr-4 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex items-center gap-1 hover:text-slate-200" data-sort="unit" data-type="text" title="Sort by unit">Unit <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                        <th class="py-2 pr-4 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="n" data-type="number" title="Sort by count">n <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                        <th class="py-2 pr-4 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="average" data-type="number" title="Sort by average of recorded measurements. Filled gaps are not included.">Average <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                        <th class="py-2 pr-4 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="min" data-type="number" title="Sort by minimum">Min <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                        <th class="py-2 pr-4 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="max" data-type="number" title="Sort by maximum">Max <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                        <th class="py-2 pr-4 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="mean" data-type="number" title="Sort by mean of the plotted series, including filled gaps">Mean <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                        <th class="py-2 pr-4 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="std" data-type="number" title="Sort by sample standard deviation">Std <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                        <th class="py-2 font-medium" aria-sort="none">
-                            <button type="button" class="stats-sort flex w-full items-center justify-end gap-1 hover:text-slate-200" data-sort="last" data-type="number" title="Sort by last value">Last <span class="stats-sort-mark w-3 text-[10px]"></span></button>
-                        </th>
-                    </tr>
-                </thead>
-                <tbody id="compare-stats-body"></tbody>
-            </table>
-            <p class="text-[11px] text-slate-500 mt-3">Average is the mean of recorded measurements. Mean is the mean of the plotted series, so resampled bins and filled gaps count.</p>
-        </div>
-    </div>
 
 </div>
 {% endblock %}
@@ -629,10 +629,56 @@ function cleanPickerName(name) {
     return String(name || '').replace(/\s+—\s+(per room|calculated)$/, '').trim();
 }
 
-function addPickedSeries() {
+let knownPairs = null;
+let knownPairsPromise = null;
+let pickSeq = 0;
+
+function loadKnownPairs() {
+    if (knownPairs) return Promise.resolve(knownPairs);
+    if (!knownPairsPromise) {
+        knownPairsPromise = fetch('/api/known-chart-pairs/', { headers: { Accept: 'application/json' } })
+            .then((response) => {
+                if (!response.ok) throw new Error('known pairs');
+                return response.json();
+            })
+            .then((data) => {
+                knownPairs = new Set(data.pairs || []);
+                return knownPairs;
+            })
+            .catch(() => {
+                knownPairsPromise = null;
+                return null;
+            });
+    }
+    return knownPairsPromise;
+}
+
+function showChartTab(name) {
+    document.querySelectorAll('[data-chart-tab]').forEach((btn) => {
+        const on = btn.dataset.chartTab === name;
+        btn.classList.toggle('bg-blue-600', on);
+        btn.classList.toggle('text-white', on);
+        btn.classList.toggle('text-slate-300', !on);
+        btn.classList.toggle('hover:text-white', !on);
+        btn.classList.toggle('hover:bg-slate-800', !on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-chart-panel]').forEach((panel) => {
+        panel.classList.toggle('hidden', panel.dataset.chartPanel !== name);
+    });
+}
+
+async function addPickedSeries() {
     const roomSel = document.getElementById('add-room');
     const paramSel = document.getElementById('add-parameter');
     if (!roomSel || !paramSel || !paramSel.value) return;
+    const seq = ++pickSeq;
+    const filtering = roomSel.value === '*' || paramSel.value === '*';
+    let known = null;
+    if (filtering) {
+        known = await loadKnownPairs();
+        if (seq !== pickSeq) return;
+    }
     const params = paramSel.value === '*'
         ? pickerOptions('add-parameter')
         : pickerOptions('add-parameter').filter((param) => String(param.id) === String(paramSel.value));
@@ -649,8 +695,10 @@ function addPickedSeries() {
             return;
         }
         rooms.forEach((room) => {
+            const key = String(room.id) + ':' + String(param.id);
+            if (filtering && known && !param.bound && !known.has(key)) return;
             const roomName = room.name.replace(/\s+\(group\)$/, '');
-            added = ensureSeriesChip(room.id + ':' + param.id, paramName + ' · ' + roomName, {
+            added = ensureSeriesChip(key, paramName + ' · ' + roomName, {
                 roomName: roomName,
                 paramName: paramName,
             }) || added;
@@ -1868,6 +1916,10 @@ document.addEventListener('DOMContentLoaded', () => {
         scheduleCompareLoad({ immediate: true });
     });
     updateCounts();
+    document.querySelectorAll('[data-chart-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => showChartTab(btn.dataset.chartTab));
+    });
+    showChartTab('settings');
     const roomSel = document.getElementById('add-room');
     const paramSel = document.getElementById('add-parameter');
     if (roomSel) roomSel.addEventListener('change', addPickedSeries);

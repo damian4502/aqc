@@ -161,14 +161,19 @@ def _chart_minute(ts, *, end: bool) -> str:
     return minute.strftime("%Y-%m-%dT%H:%M")
 
 
-def parameter_detail_query(start, end) -> str:
-    """Query string that opens parameter detail on one decay's window."""
-    return urlencode({
+def charts_decay_query(start, end, room_id=None, parameter_id=None) -> str:
+    """Query string that opens Charts on one decay's window and series."""
+    params = {
         "start": _chart_minute(start, end=False),
         "end": _chart_minute(end, end=True),
         "range_mode": "fixed",
-        "view": "trend",
-    })
+        "selection": "1",
+    }
+    if room_id is not None and parameter_id is not None:
+        params["series"] = f"{int(room_id)}:{int(parameter_id)}"
+    elif parameter_id is not None:
+        params["parameter"] = int(parameter_id)
+    return urlencode(params)
 
 
 def fit_exponential_decay(
@@ -808,13 +813,14 @@ def present_segment(segment: dict) -> dict:
         row["air_flow_display"] = f"{float(mean):.{decimals}f}"
         row["air_flow_unit"] = segment.get("air_flow_unit") or ""
     parameter_id = segment.get("parameter_id")
+    room_id = segment.get("room_id")
     if parameter_id:
         from django.urls import reverse
 
         row["detail_url"] = (
-            reverse("parameter_detail", args=[int(parameter_id)])
+            reverse("charts")
             + "?"
-            + parameter_detail_query(segment["start"], segment["end"])
+            + charts_decay_query(segment["start"], segment["end"], room_id, parameter_id)
         )
     return row
 

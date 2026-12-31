@@ -258,7 +258,7 @@ def build_compare_figure(
     units_by_label=None,
     mode="minmax",
     events=None,
-    title="Compare series",
+    title="Charts",
     individual_timeline=False,
     dash_labels=None,
     color_by_label=None,
@@ -405,6 +405,28 @@ def build_compare_figure(
     if shapes:
         fig.update_layout(shapes=shapes, annotations=annotations)
     return fig
+
+
+def known_chart_pairs(request):
+    """Room/parameter pairs that have at least one stored sample.
+
+    Used when Charts expands All, so empty combinations are not added.
+    The set changes only when a new pair appears, so it is cached briefly.
+    """
+    from django.core.cache import cache
+    from django.http import JsonResponse
+
+    from dashboard.bin_cache import distinct_measurement_pairs
+
+    key = "chart_known_pairs_v1"
+    pairs = cache.get(key)
+    if pairs is None:
+        pairs = [
+            f"{room_id}:{parameter_id}"
+            for room_id, parameter_id in distinct_measurement_pairs(all_data=True)
+        ]
+        cache.set(key, pairs, 300)
+    return JsonResponse({"pairs": pairs})
 
 
 def compare_view(request):
@@ -999,13 +1021,13 @@ def compare_view(request):
             raw_plot = downsample_frame(resampled)
 
         if include_room and include_parameter:
-            title = "Compare series"
+            title = "Charts"
         elif include_room and pair_parameters:
-            title = f"Compare rooms — {pair_parameters[0].name}"
+            title = pair_parameters[0].name
         elif include_parameter and pair_rooms:
-            title = f"Compare parameters — {pair_rooms[0].name}"
+            title = pair_rooms[0].name
         else:
-            title = "Compare series"
+            title = "Charts"
         if raw_mode:
             title = f"{title} (all recorded values)"
 

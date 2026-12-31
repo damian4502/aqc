@@ -1,6 +1,7 @@
 from django.urls import path
+from django.views.generic import RedirectView
 from .views import *
-from .compare import compare_view
+from .compare import compare_view, known_chart_pairs
 from .ventilation import ventilation_view
 
 urlpatterns = [
@@ -11,12 +12,14 @@ urlpatterns = [
     path('parameter/<int:parameter_id>/', parameter_detail, name='parameter_detail'),
     path('room/<int:room_id>/graph/', room_graph_fragment, name='room_graph_fragment'),
     path('api/chart-data/', chart_data, name='chart_data'),
+    path('api/known-chart-pairs/', known_chart_pairs, name='known_chart_pairs'),
     path('api/latest-measurements/', latest_measurements_api, name='latest_measurements_api'),
     path('api/room/<int:room_id>/live/', room_live_data, name='room_live_data'),
     path('parameter/<int:parameter_id>/export/', export_parameter_csv, name='export_parameter_csv'),
     path('trends/', trends_view, name='trends'),
     path('correlations/', correlations_view, name='correlations'),
-    path('compare/', compare_view, name='compare'),
+    path('charts/', compare_view, name='charts'),
+    path('compare/', RedirectView.as_view(pattern_name='charts', query_string=True)),
     path('patterns/', patterns_view, name='patterns'),
     path('ventilation/', ventilation_view, name='ventilation'),
     path('monitor/', monitor, name='monitor'),
