@@ -1427,7 +1427,71 @@ function applyChartZoomToPeriod() {
     chartRangeMode = 'fixed';
     paintRangeMode();
     setHidden('zoomed', '1');
+    autoZoomLock = true;
     scheduleCompareLoad({ immediate: true });
+}
+
+let autoZoomLock = false;
+let autoZoomTimer = null;
+let chartGeneration = 0;
+let loadedPad = { before: 0, after: 0 };
+
+function loadedWindow() {
+    const start = parseLocalInput(document.getElementById('start_date') && document.getElementById('start_date').value);
+    const end = parseLocalInput(document.getElementById('end_date') && document.getElementById('end_date').value);
+    if (!start || !end || end.getTime() <= start.getTime()) return null;
+    return { start, end };
+}
+
+function rememberChartPad() {
+    chartGeneration += 1;
+    const loaded = loadedWindow();
+    const visible = getVisibleChartRange();
+    if (!loaded || !visible) {
+        loadedPad = { before: 0, after: 0 };
+        return;
+    }
+    loadedPad = {
+        before: Math.max(0, loaded.start.getTime() - visible.start.getTime()),
+        after: Math.max(0, visible.end.getTime() - loaded.end.getTime()),
+    };
+}
+
+function extendsLoadedWindow(visible) {
+    const loaded = loadedWindow();
+    if (!loaded || !visible) return false;
+    const slack = 250;
+    const before = loaded.start.getTime() - visible.start.getTime();
+    const after = visible.end.getTime() - loaded.end.getTime();
+    return before > loadedPad.before + slack || after > loadedPad.after + slack;
+}
+
+function scheduleAutoZoom() {
+    if (autoZoomTimer) clearTimeout(autoZoomTimer);
+    const generation = chartGeneration;
+    autoZoomTimer = setTimeout(() => {
+        autoZoomTimer = null;
+        if (generation !== chartGeneration) return;
+        if (autoZoomLock || compareBusy) {
+            scheduleAutoZoom();
+            return;
+        }
+        if (!extendsLoadedWindow(getVisibleChartRange())) return;
+        applyChartZoomToPeriod();
+    }, 300);
+}
+
+function bindCompareZoomReload(gd) {
+    if (!gd || gd._compareZoomBound) return;
+    gd._compareZoomBound = true;
+    gd.on('plotly_relayout', (eventData) => {
+        if (!eventData || eventData['xaxis.autorange'] === true) return;
+        const ranged = eventData['xaxis.range[0]'] != null
+            || eventData['xaxis.range[1]'] != null
+            || (Array.isArray(eventData['xaxis.range']) && eventData['xaxis.range'].length >= 2);
+        if (!ranged) return;
+        scheduleAutoZoom();
+    });
 }
 
 function syncRawIntervalUi() {
@@ -2020,12 +2084,15 @@ async function paintCompareResult(fig) {
     if (!gd || typeof Plotly === 'undefined') return;
     if (!hasChart) {
         if (gd.data) Plotly.purge(gd);
+        gd._compareZoomBound = false;
         return;
     }
     const config = { responsive: true, displaylogo: false };
     if (gd.data && gd.data.length) await Plotly.react(gd, fig.data, fig.layout || {}, config);
     else await Plotly.newPlot(gd, fig.data, fig.layout || {}, config);
     Plotly.Plots.resize(gd);
+    rememberChartPad();
+    bindCompareZoomReload(gd);
 }
 
 async function loadCompareChart(options = {}) {
@@ -2064,6 +2131,7 @@ async function loadCompareChart(options = {}) {
             compareBusy = false;
             setChartLoading(false);
         }
+        if (seq === compareLoadSeq) autoZoomLock = false;
     }
 }
 
