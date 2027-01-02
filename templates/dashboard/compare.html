@@ -1758,17 +1758,17 @@ function stepQuick(direction) {
     if (!buttons.length) return;
     const key = syncQuickHighlight();
     const current = buttons.find((btn) => quickKeyOf(btn) === key);
-    const index = current ? buttons.indexOf(current) : (direction > 0 ? -1 : 0);
-    applyQuickRange(buttons[(index + direction + buttons.length) % buttons.length]);
+    if (!current) return;
+    const index = buttons.indexOf(current) + direction;
+    if (index < 0 || index >= buttons.length) return;
+    applyQuickRange(buttons[index]);
 }
 
 function stepSelect(select, direction) {
     if (!select || !select.options.length) return;
-    const count = select.options.length;
-    let index = select.selectedIndex;
-    if (index < 0) index = 0;
-    const next = (index + direction + count) % count;
-    if (next === index) return;
+    const index = select.selectedIndex < 0 ? 0 : select.selectedIndex;
+    const next = index + direction;
+    if (next < 0 || next >= select.options.length) return;
     select.selectedIndex = next;
     select.dispatchEvent(new Event('change', { bubbles: true }));
 }
@@ -1785,38 +1785,45 @@ function stepEvents(direction) {
     const show = document.querySelector('input[name="events"][type="checkbox"]');
     const all = document.querySelector('input[name="events_all"][type="checkbox"]');
     if (!show) return;
-    const index = (eventModeIndex() + direction + 3) % 3;
+    const index = eventModeIndex() + direction;
+    if (index < 0 || index > 2) return;
     show.checked = index !== 0;
     if (all) all.checked = index === 2;
     show.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function badgeArrow(direction, label, onClick) {
+function badgeArrow(direction, label, onClick, enabled) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'inline-flex items-center justify-center w-6 h-6 rounded-full text-slate-400 hover:text-white hover:bg-slate-700/80';
+    btn.disabled = !enabled;
+    btn.className = 'inline-flex items-center justify-center w-6 h-6 rounded-full '
+        + (enabled
+            ? 'text-slate-400 hover:text-white hover:bg-slate-700/80'
+            : 'text-slate-600 cursor-default');
     btn.title = label;
     btn.setAttribute('aria-label', label);
     const icon = document.createElement('i');
     icon.className = 'fas fa-chevron-' + (direction < 0 ? 'left' : 'right') + ' text-[10px]';
     icon.setAttribute('aria-hidden', 'true');
     btn.appendChild(icon);
-    btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        onClick();
-    });
+    if (enabled) {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            onClick();
+        });
+    }
     return btn;
 }
 
-function badgeStepper(label, prevLabel, nextLabel, onPrev, onNext) {
+function badgeStepper(label, prevLabel, nextLabel, onPrev, onNext, prevEnabled, nextEnabled) {
     const span = document.createElement('span');
     span.className = 'inline-flex items-center rounded-full bg-slate-800 text-slate-200 whitespace-nowrap';
-    span.appendChild(badgeArrow(-1, prevLabel, onPrev));
+    span.appendChild(badgeArrow(-1, prevLabel, onPrev, prevEnabled));
     const text = document.createElement('span');
     text.className = 'px-1.5 py-1.5';
     text.textContent = label;
     span.appendChild(text);
-    span.appendChild(badgeArrow(1, nextLabel, onNext));
+    span.appendChild(badgeArrow(1, nextLabel, onNext, nextEnabled));
     return span;
 }
 
@@ -1833,31 +1840,42 @@ function renderBadges() {
         ? [...document.querySelectorAll('.quick-date-btn')].find((btn) => quickKeyOf(btn) === key)
         : null;
     if (quickBtn) {
+        const buttons = [...document.querySelectorAll('.quick-date-btn')];
+        const index = buttons.indexOf(quickBtn);
         el.appendChild(badgeStepper(
             quickBtn.textContent.trim(),
             'Previous range',
             'Next range',
             () => stepQuick(-1),
             () => stepQuick(1),
+            index > 0,
+            index >= 0 && index < buttons.length - 1,
         ));
     }
     const interval = document.getElementById('interval');
     if (interval && interval.selectedIndex >= 0) {
         const option = interval.options[interval.selectedIndex];
+        const index = interval.selectedIndex;
+        const last = interval.options.length - 1;
         el.appendChild(badgeStepper(
             option ? option.textContent.trim() : '',
             'Previous resampling',
             'Next resampling',
             () => stepSelect(interval, -1),
             () => stepSelect(interval, 1),
+            index > 0,
+            index < last,
         ));
     }
+    const eventMode = eventModeIndex();
     el.appendChild(badgeStepper(
-        ['Events off', 'Events', 'All events'][eventModeIndex()],
+        ['Events off', 'Events', 'All events'][eventMode],
         'Previous events',
         'Next events',
         () => stepEvents(-1),
         () => stepEvents(1),
+        eventMode > 0,
+        eventMode < 2,
     ));
     const meta = badgeMeta || {};
     const norm = { off: 'Raw', zscore: 'Z-score', minmax: 'Min-max' }[meta.normalize] || '';
