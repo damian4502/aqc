@@ -1817,6 +1817,14 @@ function syncQuickHighlight() {
     return key;
 }
 
+function stepRangeMode(direction) {
+    const modes = ['fixed', 'live'];
+    const index = chartRangeMode === 'live' ? 1 : 0;
+    const next = index + direction;
+    if (next < 0 || next >= modes.length) return;
+    setRangeMode(modes[next]);
+}
+
 function stepQuick(direction) {
     const buttons = [...document.querySelectorAll('.quick-date-btn')];
     if (!buttons.length) return;
@@ -1899,6 +1907,16 @@ function renderBadges() {
         el.classList.add('hidden');
         return;
     }
+    const rangeIndex = chartRangeMode === 'live' ? 1 : 0;
+    el.appendChild(badgeStepper(
+        rangeIndex === 1 ? 'Live' : 'Range',
+        'Range',
+        'Live',
+        () => stepRangeMode(-1),
+        () => stepRangeMode(1),
+        rangeIndex > 0,
+        rangeIndex < 1,
+    ));
     const key = syncQuickHighlight();
     const quickBtn = key
         ? [...document.querySelectorAll('.quick-date-btn')].find((btn) => quickKeyOf(btn) === key)
